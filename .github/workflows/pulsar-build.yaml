@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Devstellar/go-ffmpeg
-          ref: e36378d7f56dbe7dc61272a6bd69d1eac21344b8
+          ref: d66932c4b9a72d1033a31b5e14aef4b23a8ccf1b
           path: .build/go-ffmpeg
           persist-credentials: false
       - uses: actions/setup-go@v6
