@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file. For commit guidelines, please refer to [Standard Version](https://github.com/conventional-changelog/standard-version).
 
+## v2.2.1
+
+ **Security**:
+ - [Moderate] Expired shares kept with "Do not delete share after it expires" are no longer publicly accessible; owners can still edit or extend them (GHSA-4xvx-22j8-h768) reporter @joostgrunwald
+
 ## v2.2.0
 
  **New Features**:
