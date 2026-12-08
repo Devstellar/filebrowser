@@ -64,6 +64,23 @@ describe('incremental subtitle playback', () => {
     expect(oldTrack.addCue).not.toHaveBeenCalled();
   });
 
+  it('restarts pending extraction when the TextTrack is replaced', async () => {
+    const playback = new SubtitlePlayback('source', '/video.mp4');
+    const oldTrack = makeTrack();
+    let finishOld;
+    getSubtitleWindow.mockImplementationOnce(() => new Promise((resolve) => { finishOld = resolve; }));
+    playback.update({ subtitle: english, track: oldTrack, time: 27 });
+    const first = getSubtitleWindow.mock.calls[0];
+    getSubtitleWindow.mockResolvedValueOnce('WEBVTT\n');
+    playback.update({ subtitle: english, track: makeTrack(), time: 27 });
+    expect(first[6].aborted).toBe(true);
+    expect(getSubtitleWindow).toHaveBeenCalledTimes(2);
+    finishOld(windowContent);
+    await vi.waitFor(() => expect(playback.pending).toBeNull());
+    expect(oldTrack.addCue).not.toHaveBeenCalled();
+    playback.dispose();
+  });
+
   it('keeps a displayed cue across windows during continuous playback', async () => {
     vi.stubGlobal('VTTCue', class {
       constructor(start, end, text) {

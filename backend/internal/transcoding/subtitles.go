@@ -26,6 +26,10 @@ const SubtitleWindowSeconds = 12
 // where cue starts are known; a cue can extend beyond either end.
 const subtitleReadOverlap = 0.25
 
+// A fresh seek may land inside a cue that started before the requested window.
+// Bound the lookback so sparse tracks do not cause a full-file scan.
+const subtitleSeekLookback = 30
+
 type subtitleInterval struct {
 	start, end float64
 }
@@ -44,6 +48,8 @@ var (
 	subtitleTracksMu  sync.Mutex
 	subtitleTracks    = cache.NewCache[subtitleTrackCache](time.Hour)
 	subtitleMediaInfo = cache.NewCache[ffmpeg.StreamInfo](time.Hour)
+	subtitleFlightsMu sync.Mutex
+	subtitleFlights   = make(map[string]chan struct{})
 )
 
 func rememberSubtitlePiece(key string, covered subtitleInterval, cues []subtitleCue) {
@@ -253,21 +259,67 @@ func ReadNativeSubtitleWindow(ctx context.Context, path string, index, start int
 
 type subtitleWindowExtractor func(context.Context, string, int, float64, float64) (string, error)
 
+// Only one independent extraction per file version and track may run at a time.
+// Waiters can cancel without canceling the active caller, and recheck the cache
+// after acquiring the slot instead of launching duplicate FFmpeg processes.
+func acquireSubtitleFlight(ctx context.Context, key string) (func(), error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		subtitleFlightsMu.Lock()
+		if done := subtitleFlights[key]; done != nil {
+			subtitleFlightsMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-done:
+				continue
+			}
+		}
+		done := make(chan struct{})
+		subtitleFlights[key] = done
+		subtitleFlightsMu.Unlock()
+		return func() {
+			subtitleFlightsMu.Lock()
+			delete(subtitleFlights, key)
+			close(done)
+			subtitleFlightsMu.Unlock()
+		}, nil
+	}
+}
+
+func renderSubtitleWindow(cues []subtitleCue, wanted subtitleInterval) string {
+	cues = slices.DeleteFunc(cues, func(cue subtitleCue) bool {
+		return float64(cue.end)/1000 <= wanted.start || float64(cue.start)/1000 >= wanted.end
+	})
+	return renderSubtitleCues(cues)
+}
+
 func readSubtitleWindow(ctx context.Context, media mediacache.Key, index int, wanted subtitleInterval, containerStart, mediaEnd float64, output string, jobStart float64, extract subtitleWindowExtractor) (string, error) {
 	if wanted.end <= wanted.start {
 		return renderSubtitleCues(nil), nil
 	}
-	key := media.Stream(index)
-	gaps, cues := cachedSubtitleInterval(key, wanted)
-	if len(gaps) == 0 {
-		return renderSubtitleCues(cues), nil
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
+	key := media.Stream(index)
+	coverage := subtitleInterval{max(0, wanted.start-subtitleSeekLookback), wanted.end}
+	gaps, cues := cachedSubtitleInterval(key, coverage)
+	if len(gaps) == 0 {
+		return renderSubtitleWindow(cues, wanted), nil
+	}
+	release, err := acquireSubtitleFlight(ctx, key)
+	if err != nil {
+		return "", err
+	}
+	defer release()
 	if output != "" {
 		if data, err := os.ReadFile(output); err == nil {
 			// A later cue proves that FFmpeg passed its start time. Its text
 			// may still be in flight, so publish only complete earlier cues.
 			partial, watermark := parseSubtitlePiece(string(data), 0)
-			if watermark > jobStart && watermark > wanted.start {
+			if watermark > jobStart && watermark > coverage.start {
 				partial = slices.DeleteFunc(partial, func(cue subtitleCue) bool {
 					return float64(cue.start)/1000 >= watermark
 				})
@@ -275,7 +327,7 @@ func readSubtitleWindow(ctx context.Context, media mediacache.Key, index int, wa
 			}
 		}
 	}
-	gaps, cues = cachedSubtitleInterval(key, wanted)
+	gaps, cues = cachedSubtitleInterval(key, coverage)
 	for _, gap := range gaps {
 		// Adjacent outputs can contain the same caption. Keep the original
 		// times and deduplicate, including cues that span a request boundary.
@@ -288,13 +340,19 @@ func readSubtitleWindow(ctx context.Context, media mediacache.Key, index int, wa
 		if err != nil {
 			return "", err
 		}
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		partial, _ := parseSubtitlePiece(content, from)
 		rememberSubtitlePiece(key, subtitleInterval{from, to}, partial)
 	}
 	if len(gaps) > 0 {
-		_, cues = cachedSubtitleInterval(key, wanted)
+		gaps, cues = cachedSubtitleInterval(key, coverage)
+		if len(gaps) != 0 {
+			return "", fmt.Errorf("subtitle interval not fully cached")
+		}
 	}
-	return renderSubtitleCues(cues), nil
+	return renderSubtitleWindow(cues, wanted), nil
 }
 
 var subtitleTiming = regexp.MustCompile(`(?m)^([0-9:.]+) --> ([0-9:.]+)([^\n]*)$`)

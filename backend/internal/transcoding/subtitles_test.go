@@ -2,6 +2,7 @@ package transcoding
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -54,6 +55,7 @@ func TestSubtitlePieceRestoresSeekOffset(t *testing.T) {
 func TestSubtitlePieceNativeWindowSharesCache(t *testing.T) {
 	media := mediacache.Key{Path: t.Name(), Size: 100}
 	wanted := subtitleInterval{24, 36}
+	rememberSubtitlePiece(media.Stream(3), subtitleInterval{0, 24}, nil)
 	calls := 0
 	extract := func(_ context.Context, path string, index int, start, duration float64) (string, error) {
 		calls++
@@ -70,5 +72,73 @@ func TestSubtitlePieceNativeWindowSharesCache(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("expected one bounded extraction, got %d", calls)
+	}
+}
+
+func TestSubtitlePieceFreshSeekRecoversEarlierCue(t *testing.T) {
+	media := mediacache.Key{Path: t.Name(), Size: 100}
+	wanted := subtitleInterval{60, 72}
+	calls := 0
+	extract := func(_ context.Context, path string, index int, start, duration float64) (string, error) {
+		calls++
+		if start != 29.75 || duration != 42.5 {
+			t.Fatalf("unexpected bounded lookback: %v + %v", start, duration)
+		}
+		return "WEBVTT\n\n00:01.000 --> 00:02.000\nold\n\n00:28.250 --> 00:32.250\nactive\n", nil
+	}
+	for range 2 {
+		got, err := readSubtitleWindow(context.Background(), media, 3, wanted, 0, 100, "", 0, extract)
+		if err != nil || !strings.Contains(got, "00:00:58.000 --> 00:01:02.000\nactive") || strings.Contains(got, "old") {
+			t.Fatalf("unexpected seek window: %q, %v", got, err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("expected one extraction, got %d", calls)
+	}
+}
+
+func TestSubtitlePieceFlightCancellation(t *testing.T) {
+	key := t.Name()
+	release, err := acquireSubtitleFlight(context.Background(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() {
+		unlock, err := acquireSubtitleFlight(ctx, key)
+		if unlock != nil {
+			unlock()
+		}
+		result <- err
+	}()
+	cancel()
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatalf("waiter did not cancel: %v", err)
+	}
+	release()
+	next, err := acquireSubtitleFlight(context.Background(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next()
+}
+
+func TestSubtitlePieceCanceledExtractionIsNotCached(t *testing.T) {
+	media := mediacache.Key{Path: t.Name(), Size: 100}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	wanted := subtitleInterval{0, 12}
+	_, err := readSubtitleWindow(ctx, media, 3, wanted, 0, 100, "", 0,
+		func(context.Context, string, int, float64, float64) (string, error) {
+			cancel()
+			return "WEBVTT\n\n", nil
+		})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation: %v", err)
+	}
+	gaps, _ := cachedSubtitleInterval(media.Stream(3), wanted)
+	if len(gaps) != 1 || gaps[0] != wanted {
+		t.Fatalf("canceled extraction marked as cached: %v", gaps)
 	}
 }
