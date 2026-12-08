@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -9,22 +10,48 @@ import (
 	"github.com/gtsteffaniak/filebrowser/backend/internal/database/users"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/state"
 	"github.com/gtsteffaniak/filebrowser/backend/pkg/indexing"
+	"github.com/gtsteffaniak/filebrowser/backend/pkg/settings"
 )
 
-func TestPublicUploadHandlerDeniesOverrideWhenReplacementsDisallowed(t *testing.T) {
-	t.Parallel()
+func initPublicUploadHandlerTest(t *testing.T) {
+	t.Helper()
+	lockWebGlobals(t)
+	users.SetSourceNameResolver(func(name string) (string, error) {
+		if name == "srv" {
+			return "/srv", nil
+		}
+		return "", fmt.Errorf("unknown source %s", name)
+	})
+	if settings.Config.Server.SourceMap == nil {
+		settings.Config.Server.SourceMap = map[string]*settings.Source{}
+	}
+	settings.Config.Server.SourceMap["/srv"] = &settings.Source{Path: "/srv", Name: "srv"}
+}
 
-	d := &Context{
+func publicUploadTestContext(perms users.SourceFilePermissions, info share.FrontendShareInfo) *Context {
+	return &Context{
 		Share: share.Share{
-			ShareSettings: share.ShareSettings{
-				FrontendShareInfo: share.FrontendShareInfo{
-					ShareType:         "upload",
-					AllowCreate:       true,
-					AllowReplacements: false,
-				},
+			ShareSettings: share.ShareSettings{FrontendShareInfo: info},
+			SourcePath:    "/srv",
+		},
+		ShareUser: &users.User{
+			BackendScopes: []users.BackendScope{{Path: "/srv", Scope: "/", Permissions: perms}},
+			BackendSourcePermissions: map[string]users.SourceFilePermissions{
+				"/srv": perms,
 			},
+			Version: users.SourcePermissionsMigrationVersion,
 		},
 	}
+}
+
+func TestPublicUploadHandlerDeniesOverrideWhenReplacementsDisallowed(t *testing.T) {
+	initPublicUploadHandlerTest(t)
+	full := users.SourceFilePermissions{View: true, Download: true, Modify: true, Create: true, Delete: true}
+	d := publicUploadTestContext(full, share.FrontendShareInfo{
+		ShareType:         "upload",
+		AllowCreate:       true,
+		AllowReplacements: false,
+	})
 
 	for _, query := range []string{"override=true", "action=override"} {
 		req := httptest.NewRequest(http.MethodPost, "/public/api/resources?"+query, nil)
@@ -81,7 +108,7 @@ func TestPublicUploadHandlerDeniesOverrideWhenPersistedShareClampedAllowReplacem
 		t.Fatal("expected persisted allowReplacements clamped to false without owner modify")
 	}
 
-	d := &Context{Share: stored}
+	d := &Context{Share: stored, ShareUser: &gotUser}
 	req := httptest.NewRequest(http.MethodPost, "/public/api/resources?override=true", nil)
 	status, err = publicUploadHandler(httptest.NewRecorder(), req, d)
 	if status != http.StatusForbidden {
@@ -93,18 +120,12 @@ func TestPublicUploadHandlerDeniesOverrideWhenPersistedShareClampedAllowReplacem
 }
 
 func TestPublicUploadHandlerDeniesUploadWhenUploadShareLacksAllowCreate(t *testing.T) {
-	t.Parallel()
-
-	d := &Context{
-		Share: share.Share{
-			ShareSettings: share.ShareSettings{
-				FrontendShareInfo: share.FrontendShareInfo{
-					ShareType:   "upload",
-					AllowCreate: false,
-				},
-			},
-		},
-	}
+	initPublicUploadHandlerTest(t)
+	noCreate := users.SourceFilePermissions{View: true, Download: true, Modify: true, Create: false, Delete: true}
+	d := publicUploadTestContext(noCreate, share.FrontendShareInfo{
+		ShareType:   "upload",
+		AllowCreate: false,
+	})
 	req := httptest.NewRequest(http.MethodPost, "/public/api/resources", nil)
 	status, err := publicUploadHandler(httptest.NewRecorder(), req, d)
 	if status != http.StatusForbidden {
@@ -115,20 +136,28 @@ func TestPublicUploadHandlerDeniesUploadWhenUploadShareLacksAllowCreate(t *testi
 	}
 }
 
-func TestPublicUploadHandlerAllowsOverrideQueryWhenReplacementsAllowed(t *testing.T) {
-	t.Parallel()
-
-	d := &Context{
-		Share: share.Share{
-			ShareSettings: share.ShareSettings{
-				FrontendShareInfo: share.FrontendShareInfo{
-					ShareType:         "upload",
-					AllowCreate:       true,
-					AllowReplacements: true,
-				},
-			},
-		},
+func TestPublicUploadHandlerAllowsLegacyUploadShareWhenOwnerHasCreate(t *testing.T) {
+	initPublicUploadHandlerTest(t)
+	hasCreate := users.SourceFilePermissions{View: true, Download: true, Modify: true, Create: true, Delete: true}
+	d := publicUploadTestContext(hasCreate, share.FrontendShareInfo{
+		ShareType:   "upload",
+		AllowCreate: false,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/public/api/resources", nil)
+	status, err := publicUploadHandler(httptest.NewRecorder(), req, d)
+	if status == http.StatusForbidden && err != nil && err.Error() == "uploading is disabled for this share" {
+		t.Fatal("legacy upload share should pass create gate when owner has create")
 	}
+}
+
+func TestPublicUploadHandlerAllowsOverrideQueryWhenReplacementsAllowed(t *testing.T) {
+	initPublicUploadHandlerTest(t)
+	full := users.SourceFilePermissions{View: true, Download: true, Modify: true, Create: true, Delete: true}
+	d := publicUploadTestContext(full, share.FrontendShareInfo{
+		ShareType:         "upload",
+		AllowCreate:       true,
+		AllowReplacements: true,
+	})
 	req := httptest.NewRequest(http.MethodPost, "/public/api/resources?override=true", nil)
 	status, _ := publicUploadHandler(httptest.NewRecorder(), req, d)
 	if status == http.StatusForbidden {

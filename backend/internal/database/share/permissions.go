@@ -56,3 +56,16 @@ func ClampShareEditable(ownerPerms users.SourceFilePermissions, editable *ShareE
 	}
 	return nil
 }
+
+// PublicUploadAllowed reports whether public upload or pause should proceed for a persisted share.
+// Stored allowCreate is used when true. Legacy upload shares may have allowCreate false while the
+// owner still has create on the source; those remain allowed without mutating stored fields.
+func PublicUploadAllowed(link *Share, ownerPerms users.SourceFilePermissions) bool {
+	if link == nil {
+		return false
+	}
+	if link.AllowCreate {
+		return true
+	}
+	return link.ShareType == "upload" && ownerPerms.Create
+}

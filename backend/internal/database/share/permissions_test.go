@@ -122,6 +122,29 @@ func TestClampShareEditable_clearsAllowReplacementsWithoutModify(t *testing.T) {
 	}
 }
 
+func TestPublicUploadAllowed(t *testing.T) {
+	t.Parallel()
+	createPerms := users.SourceFilePermissions{Create: true}
+	noCreate := users.SourceFilePermissions{Create: false}
+
+	uploadLegacy := Share{ShareSettings: ShareSettings{FrontendShareInfo: FrontendShareInfo{ShareType: "upload"}}}
+	if !PublicUploadAllowed(&uploadLegacy, createPerms) {
+		t.Fatal("expected legacy upload share when owner has create")
+	}
+	if PublicUploadAllowed(&uploadLegacy, noCreate) {
+		t.Fatal("expected upload share denied when owner lacks create")
+	}
+
+	normal := Share{ShareSettings: ShareSettings{FrontendShareInfo: FrontendShareInfo{ShareType: "normal"}}}
+	if PublicUploadAllowed(&normal, createPerms) {
+		t.Fatal("expected non-upload share without allowCreate to be denied")
+	}
+	normal.AllowCreate = true
+	if !PublicUploadAllowed(&normal, noCreate) {
+		t.Fatal("expected stored allowCreate to allow upload")
+	}
+}
+
 func TestClampShareEditable_uploadShareWithoutCreate(t *testing.T) {
 	t.Parallel()
 	ownerPerms := users.SourceFilePermissions{

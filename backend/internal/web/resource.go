@@ -17,6 +17,7 @@ import (
 	"github.com/gtsteffaniak/filebrowser/backend/internal/adapters/fs/files"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/adapters/fs/fileutils"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/database/access"
+	"github.com/gtsteffaniak/filebrowser/backend/internal/database/share"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/database/users"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/errors"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/preview"
@@ -714,14 +715,18 @@ func resourcePauseHandler(w http.ResponseWriter, r *http.Request, d *Context) (i
 // @Failure 404 {object} map[string]string "Source not found"
 // @Router /public/api/resources/pause [post]
 func PublicPauseHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, error) {
-	if !d.Share.AllowCreate {
-		return http.StatusForbidden, fmt.Errorf("pausing uploads is not allowed for this share")
-	}
 	src, ok := settings.Config.Server.SourceMap[d.Share.SourcePath]
 	if !ok {
 		return http.StatusNotFound, fmt.Errorf("source not found")
 	}
 	sourceName := src.Name
+	if d.ShareUser == nil {
+		return http.StatusForbidden, fmt.Errorf("pausing uploads is not allowed for this share")
+	}
+	ownerPerms, permErr := d.ShareUser.FilePermsForSourceName(sourceName)
+	if permErr != nil || !share.PublicUploadAllowed(&d.Share, ownerPerms) {
+		return http.StatusForbidden, fmt.Errorf("pausing uploads is not allowed for this share")
+	}
 	publicPauseCache.Set(publicPauseUploadCacheKey(d.Share.Hash, sourceName, d.IndexPath), "1")
 	return http.StatusOK, nil
 }
@@ -1200,18 +1205,22 @@ func ResourcePostHandler(w http.ResponseWriter, r *http.Request, d *Context) (in
 // @Failure 501 {object} map[string]string "Uploading disabled for non-upload shares"
 // @Router /public/api/resources [post]
 func publicUploadHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, error) {
-	if !d.Share.AllowCreate {
+	sourceInfo, ok := settings.Config.Server.SourceMap[d.Share.SourcePath]
+	if !ok {
+		return http.StatusNotFound, fmt.Errorf("source not found")
+	}
+	source := sourceInfo.Name
+	if d.ShareUser == nil {
+		return http.StatusForbidden, fmt.Errorf("uploading is disabled for this share")
+	}
+	ownerPerms, permErr := d.ShareUser.FilePermsForSourceName(source)
+	if permErr != nil || !share.PublicUploadAllowed(&d.Share, ownerPerms) {
 		return http.StatusForbidden, fmt.Errorf("uploading is disabled for this share")
 	}
 	q := r.URL.Query()
 	if !d.Share.AllowReplacements && (q.Get("action") == "override" || q.Get("override") == "true") {
 		return http.StatusForbidden, fmt.Errorf("cannot overwrite files for this share")
 	}
-	sourceInfo, ok := settings.Config.Server.SourceMap[d.Share.SourcePath]
-	if !ok {
-		return http.StatusNotFound, fmt.Errorf("source not found")
-	}
-	source := sourceInfo.Name
 	q.Set("source", source)
 	q.Set("path", d.IndexPath)
 	r.URL.RawQuery = q.Encode()
