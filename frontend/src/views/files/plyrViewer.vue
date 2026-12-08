@@ -145,7 +145,8 @@
           @loadedmetadata="onVideoLoadedMetadata"
           playsinline
         >
-          <track kind="captions" v-for="(sub, index) in subtitlesList" :key="index" :src="sub.src"
+          <track kind="captions" v-for="sub in subtitlesList" :key="sub.name"
+            :src="subtitlePlayback?.urls[sub.name]" :data-subtitle-name="sub.name"
             :label="sub.name || subtitleTrackLabel(sub)" :srclang="sub.srclang || sub.language" />
         </video>
       </div>
@@ -247,6 +248,7 @@ import { getters, mutations, state } from "@/store/index.ts";
 import { getObjectProperty } from '@/utils/object.js';
 import { globalVars } from "@/utils/constants.ts";
 import { getSubtitleFormatExtension } from "@/utils/subtitles.js";
+import { SubtitlePlayback } from "@/plyr/subtitlePlayback.js";
 import { getPreviewURL, getPreviewURLPublic } from "@/api/resources.js";
 import {
   blockPlyrSeekOnInput,
@@ -345,10 +347,6 @@ export default {
       type: String,
       required: true,
     },
-    subtitlesList: {
-      type: Array,
-      default: () => [],
-    },
     lyrics: {
       type: Array,
       default: () => [],
@@ -388,6 +386,8 @@ export default {
   },
   data() {
     return {
+      subtitlePlayback: null,
+      subtitleSession: null,
       // Toast
       toastVisible: false,
       toastTimeout: null,
@@ -759,6 +759,9 @@ export default {
         return 'delete';
       }
       return getModeIcon(this.playbackMode);
+    },
+    subtitlesList() {
+      return this.req?.subtitles || [];
     },
     hasSubtitles() {
       return this.subtitlesList && this.subtitlesList.length > 0;
@@ -1251,6 +1254,9 @@ export default {
         return;
       }
       this.plyrTeardownDone = true;
+      this.subtitlePlayback?.dispose();
+      this.subtitleSession?.clearSubtitleSelection();
+      this.subtitleSession = null;
       this.cleanupAlbumArt();
 
       if (this.scrubPreviewCleanup) {
@@ -1680,7 +1686,7 @@ export default {
     },
     async preparePlyrMount() {
       // Captions are optional. Initialize even if all subtitle requests fail;
-      // the subtitlesList watcher updates Plyr when valid tracks arrive.
+      // the subtitlesList watcher updates Plyr when track metadata arrives.
       void this.initializePlyr();
     },
     async initializePlyr() {
@@ -2220,6 +2226,7 @@ export default {
           clientId: this.transcodeClientId,
           replaceSessionId: effectiveReplaceSessionId,
           startSec: seekSec,
+          subtitleIndex: this.selectedSubtitle()?.index,
           playPrime,
           getVideoElement: () => this.player?.media || this.mediaElement,
           nextTick: () => this.$nextTick(),
@@ -2813,9 +2820,42 @@ export default {
         console.warn('Audio visualizer resume failed:', err);
       }
     },
+    selectedSubtitle() {
+      const player = this.player;
+      const video = this.$refs.videoElement;
+      const track = player?.captions?.toggled ? player.captions.currentTrackNode : null;
+      if (!track || !video) return null;
+      const element = [...video.querySelectorAll('track')].find((item) => item.track === track);
+      return element && this.subtitlesList.find((item) => item.name === element.dataset.subtitleName);
+    },
+    syncSubtitles({ seek = false } = {}) {
+      if (!this.subtitlePlayback || this.plyrTeardownDone) return;
+      const video = this.$refs.videoElement;
+      const subtitle = this.selectedSubtitle();
+      const track = this.player?.captions?.currentTrackNode;
+      const session = this.transcodePlayback?.sessionController;
+      const subtitleSession = subtitle?.embedded && session?.session?.id ? session : null;
+      if (this.subtitleSession !== subtitleSession) {
+        this.subtitleSession?.clearSubtitleSelection();
+        this.subtitleSession = subtitleSession;
+      }
+      this.subtitlePlayback.update({
+        subtitle,
+        track,
+        playlist: session?.session?.id,
+        client: session?.clientId,
+        awaitingPlaylist: this.wantsTranscodePlayback || this.transcodeSwitchInProgress,
+        time: video?.currentTime,
+        duration: video?.duration,
+        seek,
+      });
+    },
     setupPlyrEvents() {
       if (!this.player) return;
       mutations.setPlaybackState(this.player.playing);
+      if (this.previewType === 'video') {
+        this.subtitlePlayback = new SubtitlePlayback(this.req.source, this.req.path);
+      }
       const eventMap = {
         ended: this.handleMediaEnd,
         play: () => {
@@ -2836,6 +2876,7 @@ export default {
           });
         },
         timeupdate: () => {
+          this.syncSubtitles();
           this.updateMediaSessionPlaybackState();
           this.syncLyrics();
           if (this.transcodePlayback.sessionController) {
@@ -2845,8 +2886,17 @@ export default {
             });
           }
         },
-        seeked: this.updateMediaSessionPlaybackState,
-        loadedmetadata: this.updateMediaSessionPlaybackState,
+        seeked: () => {
+          this.syncSubtitles({ seek: true });
+          this.updateMediaSessionPlaybackState();
+        },
+        captionsenabled: () => this.syncSubtitles(),
+        captionsdisabled: () => this.syncSubtitles(),
+        languagechange: () => this.syncSubtitles(),
+        loadedmetadata: () => {
+          this.syncSubtitles();
+          this.updateMediaSessionPlaybackState();
+        },
         ratechange: this.onRateChange,
         canplay: this.updateMediaSessionPlaybackState,
       };
