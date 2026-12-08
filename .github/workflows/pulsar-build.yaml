@@ -2,7 +2,7 @@ name: Pulsar Linux AMD64 build
 
 on:
   push:
-    branches: ['pulsar/v2.2.1']
+    branches: ['pulsar/incremental-subtitles']
   workflow_dispatch:
 
 permissions:
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Devstellar/go-ffmpeg
-          ref: 7e13002e846ab2f766c22ae6a9f298f60d56c282
+          ref: 3667e80dc31756455193a852efdfc2bc01d66f7b
           path: .build/go-ffmpeg
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -39,6 +39,43 @@ jobs:
           test -z "$(gofmt -l ops/hls_pipeline.go ops/hls_params.go ops/hls_pipeline_test.go ops/hls_vod_job.go ops/hls_vod_argv_test.go ops/hls_vod_integration_test.go ops/hls_vod_segment_list.go ops/hls_vod_session_test.go ops/hls_vod_limit.go ops/hls_vod_limit_test.go ops/hls_vod_copy.go ops/hls_vod_copy_stop_test.go ops/hls_vod_copy_stop_integration_test.go ops/hls_vod_prior_seek_test.go ops/hls_vod_prior_seek_integration_test.go)"
           go test ./ops -run 'Test(AV1VideoCopyOptIn|UseVideoCopy|CanFMP4StreamCopy|NeedsFullVideoTranscode|BuildHLSVODFFmpegArgs.*StopIndexEmitsDurationBound|HLSVODSegmentListParsesFFmpegCSV|ExplicitCopySegmentNotReadyUntilNextListed|SplitOversizedVODCopySegments.*|ExplicitVODCopyCutsExcludeStopIndex|ExplicitVODCopyDropsPriorSeekPackets)$' -count=1
           go test -tags integration ./ops -run '^TestHLSVOD(BoundedCopyResume|ExclusiveCopyStop|CopyResumeDropsPriorGOP)$' -count=1 -v
+      - name: Test incremental subtitle extraction
+        working-directory: .build/go-ffmpeg
+        run: go test -tags integration ./ops -run '^TestHLSVODExtractsSelectedSubtitlesAlongsideAV
+        working-directory: frontend
+        run: |
+          npm ci
+          npm test -- src/plyr/transcodeMode.test.js src/utils/canBrowserPlayNative.test.js src/plyr/subtitlePlayback.test.js
+          npm run build
+      - name: Embed frontend
+        run: |
+          make embed-frontend
+          test -f backend/internal/web/dist/public/index.html
+      - name: Build and verify static binary
+        working-directory: backend
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: amd64
+        run: |
+          go mod edit -replace=github.com/gtsteffaniak/go-ffmpeg=../.build/go-ffmpeg
+          go test -mod=mod ./internal/ffmpeg ./internal/web -run 'Test(BuildSubtitleTracksSkipsBitmap|SubtitlesHandler_RejectsBitmapBeforeExtraction)$' -count=1
+          go test -mod=mod ./internal/ffmpeg ./internal/transcoding -run 'Test(ParseHLSTail.*|VerifiedKeyframeTail|HLSSubtitleInflatedDuration|HLSOversizedCopySegment|VODCopyCSVScopedToActiveJob|VODResumeDoesNotBufferWakeForActiveJob|VODCopyHeartbeatKeepsLookaheadParked|ManagerResumesProducerOnUnpauseHeartbeat|ManagerResumesProducerOnSegmentRequest|ManagerStopReleasesSuspendedProducer|ManagerSuspendsProducerWhenAllClientsPaused|KeyframeDiskCacheRoundTrip|KeyframeCache.*|TrailingGapExceedsCopyCap|GomediaKeyframesDefers.*)$' -count=1 -v
+          go test -mod=mod ./internal/transcoding -run '^TestSubtitlePiece' -count=1 -v
+          # Exercise packages affected by upstream access, sharing and authorization fixes.
+          go test -mod=mod ./internal/activity ./internal/adapters/fs/files ./internal/database/access ./internal/database/share ./internal/database/sqldb ./internal/state ./internal/web -count=1 -timeout 3m
+          go build -mod=mod -trimpath -ldflags="-s -w -X github.com/gtsteffaniak/filebrowser/backend/internal/version.Version=v2.2.1-pulsar-subtitles-test -X github.com/gtsteffaniak/filebrowser/backend/internal/version.CommitSHA=${GITHUB_SHA:0:8}" -o ../out/filebrowser .
+          file ../out/filebrowser
+          ../out/filebrowser version
+          cd ../out
+          sha256sum filebrowser > filebrowser.sha256
+      - uses: actions/upload-artifact@v7
+        with:
+          name: filebrowser-pulsar-subtitles-linux-amd64-${{ github.sha }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+ -count=1 -v
       - name: Build frontend
         working-directory: frontend
         run: |
