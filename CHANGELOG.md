@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file. For commit 
 ## v2.2.1
 
  **Security**:
- - [Moderate] Share creation and updates now limit upload shares and the replace-existing-files option to owners who have create and modify permission on the source (GHSA-m3h3-pj4j-8c6f) reporter @joostgrunwald
+ - [Moderate] Share creation and updates now require create permission for upload shares and modify permission for the replace-existing-files option on the source (GHSA-m3h3-pj4j-8c6f) reporter @joostgrunwald
 
 ## v2.2.0
 

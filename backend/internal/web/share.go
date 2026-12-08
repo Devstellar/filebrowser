@@ -29,6 +29,7 @@ import (
 
 func applyShareDefaultsPolicy(u *users.User, editable *share.ShareEditable, isCreate bool) (int, error) {
 	if u == nil || u.Permissions.Admin {
+		sharedefaults.NormalizeUploadShareEditable(editable)
 		return 0, nil
 	}
 	defaults := state.GetShareDefaults()

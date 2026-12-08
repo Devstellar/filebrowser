@@ -99,6 +99,28 @@ func TestSharePostCreateUploadShare_OKWhenOwnerHasCreate(t *testing.T) {
 	}
 }
 
+func TestSharePostCreateUploadShare_AdminNormalizesAllowCreate(t *testing.T) {
+	_, _, admin := setupShareAuthTestUsers(t)
+	indexing.SetTestIndex("srv", "/srv")
+	t.Cleanup(func() { indexing.ClearTestIndices() })
+
+	status, err := postUploadShareCreate(t, admin, false)
+	if status != http.StatusOK {
+		t.Fatalf("expected 200, got status=%d err=%v", status, err)
+	}
+
+	shares, err := state.GetSharesByUserID(admin.ID)
+	if err != nil {
+		t.Fatalf("GetSharesByUserID: %v", err)
+	}
+	if len(shares) != 1 {
+		t.Fatalf("expected 1 share, got %d", len(shares))
+	}
+	if !shares[0].AllowCreate {
+		t.Fatal("expected admin upload share to normalize allowCreate to true")
+	}
+}
+
 func TestSharePostUpdateToUploadShare_403WhenOwnerLacksCreate(t *testing.T) {
 	user := setupShareClampUploadUser(t, false)
 
