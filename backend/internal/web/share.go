@@ -29,6 +29,7 @@ import (
 
 func applyShareDefaultsPolicy(u *users.User, editable *share.ShareEditable, isCreate bool) (int, error) {
 	if u == nil || u.Permissions.Admin {
+		sharedefaults.NormalizeUploadShareEditable(editable)
 		return 0, nil
 	}
 	defaults := state.GetShareDefaults()
@@ -132,7 +133,7 @@ func shareDeleteHandler(w http.ResponseWriter, r *http.Request, d *Context) (int
 		return http.StatusBadRequest, nil
 	}
 
-	thisShare, err := state.GetShare(hash)
+	thisShare, err := state.GetShareForManagement(hash)
 	if err != nil {
 		return http.StatusBadRequest, fmt.Errorf("share not found")
 	}
@@ -182,7 +183,7 @@ func sharePatchHandler(w http.ResponseWriter, r *http.Request, d *Context) (int,
 	body.Path = sanitizedPath
 
 	// only allow users to update their own shares
-	thisShare, err := state.GetShare(body.Hash)
+	thisShare, err := state.GetShareForManagement(body.Hash)
 	if err != nil {
 		return ErrToStatus(err), fmt.Errorf("failed to load share: %w", err)
 	}
@@ -203,7 +204,7 @@ func sharePatchHandler(w http.ResponseWriter, r *http.Request, d *Context) (int,
 		return http.StatusInternalServerError, err
 	}
 
-	updatedShare, err := state.GetShare(body.Hash)
+	updatedShare, err := state.GetShareForManagement(body.Hash)
 	if err != nil {
 		return http.StatusInternalServerError, err
 	}
@@ -250,7 +251,7 @@ func sharePostHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, 
 	}
 
 	if req.Hash != "" {
-		_, err = state.GetShare(req.Hash)
+		_, err = state.GetShareForManagement(req.Hash)
 		if err != nil {
 			return http.StatusBadRequest, fmt.Errorf("invalid hash provided")
 		}
@@ -274,7 +275,7 @@ func sharePostHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, 
 		stringHash = string(hash)
 	}
 	if req.Hash != "" {
-		beforeShare, getErr := state.GetShare(req.Hash)
+		beforeShare, getErr := state.GetShareForManagement(req.Hash)
 		if getErr != nil {
 			return http.StatusBadRequest, fmt.Errorf("share not found")
 		}
@@ -329,7 +330,9 @@ func sharePostHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, 
 			if permErr != nil {
 				return http.StatusForbidden, permErr
 			}
-			share.ClampShareEditable(ownerPerms, &req.ShareEditable)
+			if clampErr := share.ClampShareEditable(ownerPerms, &req.ShareEditable); clampErr != nil {
+				return http.StatusForbidden, clampErr
+			}
 		}
 		err = state.UpdateShare(req.Hash, func(link *share.Share) error {
 			shouldResetCounts := link.DownloadsLimit != req.DownloadsLimit ||
@@ -367,7 +370,7 @@ func sharePostHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, 
 			return http.StatusInternalServerError, err
 		}
 
-		updatedShare, err3 := state.GetShare(beforeShare.Hash)
+		updatedShare, err3 := state.GetShareForManagement(beforeShare.Hash)
 		if err3 != nil {
 			return http.StatusInternalServerError, err3
 		}
@@ -452,7 +455,9 @@ func sharePostHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, 
 	if permErr != nil {
 		return http.StatusForbidden, permErr
 	}
-	share.ClampShareEditable(ownerPerms, &req.ShareEditable)
+	if clampErr := share.ClampShareEditable(ownerPerms, &req.ShareEditable); clampErr != nil {
+		return http.StatusForbidden, clampErr
+	}
 	shareLimits := req.ShareLimits
 	shareLimits.SourceName = source.Name
 
@@ -488,7 +493,7 @@ func sharePostHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, 
 		return http.StatusInternalServerError, err
 	}
 
-	created, err := state.GetShare(secureHash)
+	created, err := state.GetShareForManagement(secureHash)
 	if err != nil {
 		return http.StatusInternalServerError, err
 	}
@@ -577,6 +582,7 @@ func shareDirectDownloadHandler(w http.ResponseWriter, r *http.Request, d *Conte
 		return http.StatusBadRequest, fmt.Errorf("hash is required")
 	}
 
+	// Public download URLs are served through GetShare; do not mint tokens for expired shares.
 	link, err := state.GetShare(hash)
 	if err != nil {
 		return http.StatusNotFound, fmt.Errorf("share not found")
@@ -792,7 +798,7 @@ func sharePatchPinnedItemsHandler(w http.ResponseWriter, r *http.Request, d *Con
 		return http.StatusBadRequest, fmt.Errorf("hash is required")
 	}
 
-	link, err := state.GetShare(hash)
+	link, err := state.GetShareForManagement(hash)
 	if err != nil {
 		return http.StatusNotFound, fmt.Errorf("share hash not found")
 	}
