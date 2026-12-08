@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file. For commit guidelines, please refer to [Standard Version](https://github.com/conventional-changelog/standard-version).
 
+## v2.2.1
+
+ **Security**:
+ - [Moderate] WebDAV MOVE now enforces destination folder and user quotas like the REST move (GHSA-3cfj-2w5p-4crc) reporter @haolin-chen-actava
+
 ## v2.2.0
 
  **New Features**:
