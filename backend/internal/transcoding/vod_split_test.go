@@ -55,7 +55,7 @@ func TestHLSOversizedCopySegment(t *testing.T) {
 	if plan.vodList.Count() != original.Count()+1 || vodMaxSegmentDuration(plan.vodList) > maxCopySegmentDurationSec(plan.segmentSec) {
 		t.Fatalf("unexpected split plan: %+v", plan.vodList)
 	}
-	if !strings.HasSuffix(plan.cacheFingerprint, "-split-v1-bounded-v2") {
+	if !strings.HasSuffix(plan.cacheFingerprint, "-split-v1-bounded-v3") {
 		t.Fatalf("split cache not isolated: %s", plan.cacheFingerprint)
 	}
 	outDir := t.TempDir()
