@@ -1,6 +1,7 @@
 package transcoding
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gtsteffaniak/filebrowser/backend/internal/ffmpeg"
@@ -20,17 +22,95 @@ import (
 // SubtitleWindowSeconds is the grid used by the player's incremental requests.
 const SubtitleWindowSeconds = 12
 
-var subtitleWindows = cache.NewCache[string](time.Hour)
+// Allow a little overlap between independent reads. The interval describes
+// where cue starts are known; a cue can extend beyond either end.
+const subtitleReadOverlap = 0.25
+
+type subtitleInterval struct {
+	start, end float64
+}
+
+type subtitleCue struct {
+	start, end int64 // milliseconds on the playback timeline
+	body       string
+}
+
+type subtitleTrackCache struct {
+	covered []subtitleInterval
+	cues    map[subtitleCue]struct{}
+}
+
+var (
+	subtitleTracksMu sync.Mutex
+	subtitleTracks   = cache.NewCache[subtitleTrackCache](time.Hour)
+)
+
+func rememberSubtitlePiece(key string, covered subtitleInterval, cues []subtitleCue) {
+	if covered.end <= covered.start {
+		return
+	}
+	subtitleTracksMu.Lock()
+	defer subtitleTracksMu.Unlock()
+	track, _ := subtitleTracks.Get(key)
+	track.covered = append(track.covered, covered)
+	slices.SortFunc(track.covered, func(a, b subtitleInterval) int { return cmp.Compare(a.start, b.start) })
+	merged := track.covered[:0]
+	for _, piece := range track.covered {
+		if len(merged) > 0 && piece.start <= merged[len(merged)-1].end {
+			last := &merged[len(merged)-1]
+			last.end = max(last.end, piece.end)
+		} else {
+			merged = append(merged, piece)
+		}
+	}
+	track.covered = merged
+	if track.cues == nil {
+		track.cues = make(map[subtitleCue]struct{}, len(cues))
+	}
+	for _, cue := range cues {
+		track.cues[cue] = struct{}{}
+	}
+	subtitleTracks.Set(key, track)
+}
+
+func cachedSubtitleInterval(key string, wanted subtitleInterval) ([]subtitleInterval, []subtitleCue) {
+	subtitleTracksMu.Lock()
+	defer subtitleTracksMu.Unlock()
+	track, _ := subtitleTracks.Get(key)
+	start := wanted.start
+	var gaps []subtitleInterval
+	for _, piece := range track.covered {
+		if piece.start >= wanted.end || start >= wanted.end {
+			break
+		}
+		if piece.end <= start {
+			continue
+		}
+		if piece.start > start {
+			gaps = append(gaps, subtitleInterval{start, piece.start})
+		}
+		start = piece.end
+	}
+	if start < wanted.end {
+		gaps = append(gaps, subtitleInterval{start, wanted.end})
+	}
+	if len(gaps) > 0 {
+		return gaps, nil
+	}
+	var cues []subtitleCue
+	for cue := range track.cues {
+		if float64(cue.end)/1000 > wanted.start && float64(cue.start)/1000 < wanted.end {
+			cues = append(cues, cue)
+		}
+	}
+	return nil, cues
+}
 
 type subtitleJob struct {
 	media   mediacache.Key
 	dir     string
 	start   float64
 	outputs []ffmpeg.VODSubtitleOutput
-}
-
-func subtitleWindowKey(media mediacache.Key, index int, start int) string {
-	return fmt.Sprintf("%s:%d", media.Stream(index), start)
 }
 
 func (m *Manager) prepareSubtitleJobLocked(p *producer, realPath string, start float64) *subtitleJob {
@@ -77,13 +157,8 @@ func (job *subtitleJob) publish(end float64) {
 		if err != nil {
 			continue
 		}
-		first := int(math.Ceil(job.start/SubtitleWindowSeconds)) * SubtitleWindowSeconds
-		for start := first; float64(start) < end; start += SubtitleWindowSeconds {
-			content, _ := subtitleWindow(string(data), 0, start)
-			if float64(start+SubtitleWindowSeconds) <= end {
-				subtitleWindows.Set(subtitleWindowKey(job.media, output.StreamIndex, start), content)
-			}
-		}
+		cues, _ := parseSubtitlePiece(string(data), 0)
+		rememberSubtitlePiece(job.media.Stream(output.StreamIndex), subtitleInterval{job.start, end}, cues)
 	}
 }
 
@@ -109,23 +184,23 @@ func (m *Manager) SelectSubtitle(username, id, client, realPath string, index *i
 	return nil
 }
 
-func (m *Manager) activeSubtitleOutput(username, id string, media mediacache.Key, index, start int) string {
+func (m *Manager) activeSubtitleOutput(username, id string, media mediacache.Key, index int, wanted subtitleInterval) (string, float64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	session, err := m.ownedSessionLocked(username, id)
 	if err != nil || session.realPath != media.Path {
-		return ""
+		return "", 0
 	}
 	p := m.producerForGenerationLocked(session.generation)
-	if p == nil || p.subtitles == nil || p.subtitles.media != media || float64(start) < p.subtitles.start {
-		return ""
+	if p == nil || p.subtitles == nil || p.subtitles.media != media || p.subtitles.start >= wanted.end {
+		return "", 0
 	}
 	for _, output := range p.subtitles.outputs {
 		if output.StreamIndex == index {
-			return output.Path
+			return output.Path, p.subtitles.start
 		}
 	}
-	return ""
+	return "", 0
 }
 
 // ReadSubtitleWindow uses a window already produced by HLS when available. If
@@ -135,22 +210,6 @@ func (m *Manager) ReadSubtitleWindow(ctx context.Context, username, id, path str
 	if err != nil {
 		return "", err
 	}
-	key := subtitleWindowKey(media, index, start)
-	if content, ok := subtitleWindows.Get(key); ok {
-		return content, nil
-	}
-	if output := m.activeSubtitleOutput(username, id, media, index, start); output != "" {
-		if data, err := os.ReadFile(output); err == nil {
-			// A later cue proves that FFmpeg has passed this window. Until
-			// then, absence of cues in a growing file proves nothing.
-			content, watermark := subtitleWindow(string(data), 0, start)
-			if watermark >= float64(start+SubtitleWindowSeconds) {
-				subtitleWindows.Set(key, content)
-				return content, nil
-			}
-		}
-	}
-
 	m.mu.Lock()
 	session, err := m.ownedSessionLocked(username, id)
 	if err != nil || session.realPath != path {
@@ -158,16 +217,49 @@ func (m *Manager) ReadSubtitleWindow(ctx context.Context, username, id, path str
 		return "", ErrNotFound
 	}
 	containerStart := session.plan.info.StartTime
+	mediaEnd := session.plan.mediaDurationSec
 	m.mu.Unlock()
 
-	svc := ffmpeg.Get()
-	content, err := svc.ExtractSubtitleWindow(ctx, path, index, containerStart+float64(start), SubtitleWindowSeconds)
-	if err != nil {
-		return "", err
+	wanted := subtitleInterval{float64(start), min(float64(start+SubtitleWindowSeconds), mediaEnd)}
+	if wanted.end <= wanted.start {
+		return renderSubtitleCues(nil), nil
 	}
-	content, _ = subtitleWindow(content, float64(start), start)
-	subtitleWindows.Set(key, content)
-	return content, nil
+	key := media.Stream(index)
+	gaps, cues := cachedSubtitleInterval(key, wanted)
+	if len(gaps) == 0 {
+		return renderSubtitleCues(cues), nil
+	}
+	if output, jobStart := m.activeSubtitleOutput(username, id, media, index, wanted); output != "" {
+		if data, err := os.ReadFile(output); err == nil {
+			// A later cue proves that FFmpeg passed its start time. Its text
+			// may still be in flight, so publish only complete earlier cues.
+			partial, watermark := parseSubtitlePiece(string(data), 0)
+			if watermark > jobStart && watermark > wanted.start {
+				partial = slices.DeleteFunc(partial, func(cue subtitleCue) bool {
+					return float64(cue.start)/1000 >= watermark
+				})
+				rememberSubtitlePiece(key, subtitleInterval{jobStart, watermark}, partial)
+			}
+		}
+	}
+	gaps, cues = cachedSubtitleInterval(key, wanted)
+	for _, gap := range gaps {
+		// Adjacent outputs can contain the same caption. Keep the original
+		// times and deduplicate, including cues that span a request boundary.
+		from := max(0, gap.start-subtitleReadOverlap)
+		to := min(mediaEnd, gap.end+subtitleReadOverlap)
+		svc := ffmpeg.Get()
+		content, err := svc.ExtractSubtitleWindow(ctx, path, index, containerStart+from, to-from)
+		if err != nil {
+			return "", err
+		}
+		partial, _ := parseSubtitlePiece(content, from)
+		rememberSubtitlePiece(key, subtitleInterval{from, to}, partial)
+	}
+	if len(gaps) > 0 {
+		_, cues = cachedSubtitleInterval(key, wanted)
+	}
+	return renderSubtitleCues(cues), nil
 }
 
 var subtitleTiming = regexp.MustCompile(`(?m)^([0-9:.]+) --> ([0-9:.]+)([^\n]*)$`)
@@ -181,28 +273,47 @@ func subtitleTimestamp(value string) float64 {
 	return timestamp
 }
 
-func formatSubtitleTimestamp(value float64) string {
-	ms := int64(math.Round(value * 1000))
+func formatSubtitleTimestamp(ms int64) string {
 	return fmt.Sprintf("%02d:%02d:%02d.%03d", ms/3600000, ms/60000%60, ms/1000%60, ms%1000)
 }
 
-func subtitleWindow(content string, offset float64, start int) (string, float64) {
-	var b strings.Builder
-	b.WriteString("WEBVTT\n\n")
-	end := float64(start + SubtitleWindowSeconds)
+func parseSubtitlePiece(content string, offset float64) ([]subtitleCue, float64) {
+	var cues []subtitleCue
 	var watermark float64
 	for block := range strings.SplitSeq(strings.ReplaceAll(content, "\r\n", "\n"), "\n\n") {
 		loc := subtitleTiming.FindStringSubmatchIndex(block)
 		if loc == nil {
 			continue
 		}
-		from := subtitleTimestamp(block[loc[2]:loc[3]]) + offset
-		to := subtitleTimestamp(block[loc[4]:loc[5]]) + offset
-		watermark = max(watermark, from)
-		if from < float64(start) || from >= end || to <= from {
+		from := int64(math.Round((subtitleTimestamp(block[loc[2]:loc[3]]) + offset) * 1000))
+		to := int64(math.Round((subtitleTimestamp(block[loc[4]:loc[5]]) + offset) * 1000))
+		watermark = max(watermark, float64(from)/1000)
+		if to <= from {
 			continue
 		}
-		fmt.Fprintf(&b, "%s --> %s%s\n\n", formatSubtitleTimestamp(from), formatSubtitleTimestamp(to), strings.TrimRight(block[loc[6]:], "\n"))
+		cues = append(cues, subtitleCue{
+			start: from,
+			end:   to,
+			body:  strings.TrimRight(block[loc[6]:], "\n"),
+		})
 	}
-	return b.String(), watermark
+	return cues, watermark
+}
+
+func renderSubtitleCues(cues []subtitleCue) string {
+	slices.SortFunc(cues, func(a, b subtitleCue) int {
+		if order := cmp.Compare(a.start, b.start); order != 0 {
+			return order
+		}
+		if order := cmp.Compare(a.end, b.end); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.body, b.body)
+	})
+	var b strings.Builder
+	b.WriteString("WEBVTT\n\n")
+	for _, cue := range cues {
+		fmt.Fprintf(&b, "%s --> %s%s\n\n", formatSubtitleTimestamp(cue.start), formatSubtitleTimestamp(cue.end), cue.body)
+	}
+	return b.String()
 }

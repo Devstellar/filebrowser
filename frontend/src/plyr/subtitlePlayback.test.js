@@ -54,13 +54,15 @@ describe('incremental subtitle playback', () => {
     const playback = new SubtitlePlayback('source', '/video.mkv');
     const track = makeTrack();
     const selection = { subtitle: english, playlist: 'id', track };
-    getSubtitleWindow.mockResolvedValueOnce(windowContent).mockResolvedValue('WEBVTT\n');
+    getSubtitleWindow.mockResolvedValue(windowContent);
     playback.update({ ...selection, time: 10 });
     await vi.waitFor(() => expect(playback.pending).toBeNull());
     playback.update({ ...selection, time: 12.5 });
     expect(track.removeCue).not.toHaveBeenCalled();
     expect(track.addCue).toHaveBeenCalledWith(expect.objectContaining({ startTime: 10, endTime: 14 }));
     expect(getSubtitleWindow.mock.calls[1][3]).toBe(12);
+    await vi.waitFor(() => expect(playback.pending).toBeNull());
+    expect(track.addCue).toHaveBeenCalledTimes(1);
     playback.dispose();
   });
 });

@@ -97,7 +97,7 @@ export class SubtitlePlayback {
       if (signal.aborted) return;
       this.track = track;
       for (const { start, end, text, settings } of parseSubtitleCues(vtt)) {
-        const id = JSON.stringify([start, end, text]);
+        const id = JSON.stringify([start, end, text, settings]);
         if (this.cues.has(id)) continue;
         const cue = new VTTCue(start, end, text);
         try {

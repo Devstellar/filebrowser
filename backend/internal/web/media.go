@@ -175,6 +175,9 @@ func subtitlesHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, 
 			}
 			content, err = mgr.ReadSubtitleWindow(r.Context(), d.User.Username, session, fileInfo.RealPath, *track.Index, start)
 			if err != nil {
+				if r.Context().Err() != nil {
+					return http.StatusRequestTimeout, r.Context().Err()
+				}
 				return http.StatusInternalServerError, fmt.Errorf("failed to extract subtitle window: %w", err)
 			}
 			w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
