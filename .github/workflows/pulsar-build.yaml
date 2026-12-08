@@ -58,6 +58,7 @@ jobs:
         run: |
           go mod edit -replace=github.com/gtsteffaniak/go-ffmpeg=../.build/go-ffmpeg
           go test -mod=mod ./internal/ffmpeg ./internal/web -run 'Test(BuildSubtitleTracksSkipsBitmap|SubtitlesHandler_RejectsBitmapBeforeExtraction)$' -count=1
+          go test -mod=mod ./internal/ffmpeg ./internal/transcoding -run 'Test(ParseHLSTail.*|VerifiedKeyframeTail|HLSSubtitleInflatedDuration|KeyframeDiskCacheRoundTrip|KeyframeCache.*|TrailingGapExceedsCopyCap|GomediaKeyframesDefers.*)$' -count=1 -v
           go build -mod=mod -trimpath -ldflags="-s -w -X github.com/gtsteffaniak/filebrowser/backend/internal/version.Version=v2.2.1-pulsar-test -X github.com/gtsteffaniak/filebrowser/backend/internal/version.CommitSHA=${GITHUB_SHA:0:8}" -o ../out/filebrowser .
           file ../out/filebrowser
           ../out/filebrowser version
