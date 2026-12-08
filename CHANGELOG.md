@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file. For commit guidelines, please refer to [Standard Version](https://github.com/conventional-changelog/standard-version).
 
+## v2.2.1
+
+ **Security**:
+ - [Moderate] Share creation and updates now limit upload shares and the replace-existing-files option to owners who have create and modify permission on the source (GHSA-m3h3-pj4j-8c6f) reporter @joostgrunwald
+
 ## v2.2.0
 
  **New Features**:

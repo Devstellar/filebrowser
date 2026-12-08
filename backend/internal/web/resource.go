@@ -714,7 +714,7 @@ func resourcePauseHandler(w http.ResponseWriter, r *http.Request, d *Context) (i
 // @Failure 404 {object} map[string]string "Source not found"
 // @Router /public/api/resources/pause [post]
 func PublicPauseHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, error) {
-	if d.Share.ShareType != "upload" && !d.Share.AllowCreate {
+	if !d.Share.AllowCreate {
 		return http.StatusForbidden, fmt.Errorf("pausing uploads is not allowed for this share")
 	}
 	src, ok := settings.Config.Server.SourceMap[d.Share.SourcePath]
@@ -1200,7 +1200,7 @@ func ResourcePostHandler(w http.ResponseWriter, r *http.Request, d *Context) (in
 // @Failure 501 {object} map[string]string "Uploading disabled for non-upload shares"
 // @Router /public/api/resources [post]
 func publicUploadHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, error) {
-	if d.Share.ShareType != "upload" && !d.Share.AllowCreate {
+	if !d.Share.AllowCreate {
 		return http.StatusForbidden, fmt.Errorf("uploading is disabled for this share")
 	}
 	q := r.URL.Query()

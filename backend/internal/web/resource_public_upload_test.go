@@ -16,6 +16,7 @@ func TestPublicUploadHandlerDeniesOverrideWhenReplacementsDisallowed(t *testing.
 			ShareSettings: share.ShareSettings{
 				FrontendShareInfo: share.FrontendShareInfo{
 					ShareType:         "upload",
+					AllowCreate:       true,
 					AllowReplacements: false,
 				},
 			},
@@ -34,6 +35,56 @@ func TestPublicUploadHandlerDeniesOverrideWhenReplacementsDisallowed(t *testing.
 	}
 }
 
+func TestPublicUploadHandlerDeniesOverrideWhenStoredAllowReplacementsWasClamped(t *testing.T) {
+	t.Parallel()
+
+	// Simulates a persisted upload share whose allowReplacements was cleared by ClampShareEditable.
+	d := &Context{
+		Share: share.Share{
+			ShareSettings: share.ShareSettings{
+				FrontendShareInfo: share.FrontendShareInfo{
+					ShareType:         "upload",
+					AllowCreate:       true,
+					AllowReplacements: false,
+				},
+			},
+			SourcePath: "/srv",
+		},
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/public/api/resources?override=true", nil)
+	status, err := publicUploadHandler(httptest.NewRecorder(), req, d)
+	if status != http.StatusForbidden {
+		t.Fatalf("expected 403 when clamped AllowReplacements is false, got %d", status)
+	}
+	if err == nil || err.Error() != "cannot overwrite files for this share" {
+		t.Fatalf("unexpected err: %v", err)
+	}
+}
+
+func TestPublicUploadHandlerDeniesUploadWhenUploadShareLacksAllowCreate(t *testing.T) {
+	t.Parallel()
+
+	d := &Context{
+		Share: share.Share{
+			ShareSettings: share.ShareSettings{
+				FrontendShareInfo: share.FrontendShareInfo{
+					ShareType:   "upload",
+					AllowCreate: false,
+				},
+			},
+		},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/public/api/resources", nil)
+	status, err := publicUploadHandler(httptest.NewRecorder(), req, d)
+	if status != http.StatusForbidden {
+		t.Fatalf("expected 403 when upload share lacks AllowCreate, got %d", status)
+	}
+	if err == nil || err.Error() != "uploading is disabled for this share" {
+		t.Fatalf("unexpected err: %v", err)
+	}
+}
+
 func TestPublicUploadHandlerAllowsOverrideQueryWhenReplacementsAllowed(t *testing.T) {
 	t.Parallel()
 
@@ -42,6 +93,7 @@ func TestPublicUploadHandlerAllowsOverrideQueryWhenReplacementsAllowed(t *testin
 			ShareSettings: share.ShareSettings{
 				FrontendShareInfo: share.FrontendShareInfo{
 					ShareType:         "upload",
+					AllowCreate:       true,
 					AllowReplacements: true,
 				},
 			},

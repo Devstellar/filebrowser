@@ -73,7 +73,9 @@ func TestClampShareEditable(t *testing.T) {
 	editable.DisableFileViewer = false
 	editable.EnableOnlyOffice = true
 
-	ClampShareEditable(ownerPerms, &editable)
+	if err := ClampShareEditable(ownerPerms, &editable); err != nil {
+		t.Fatalf("ClampShareEditable: %v", err)
+	}
 
 	if editable.AllowModify {
 		t.Fatal("expected AllowModify clamped to false")
@@ -90,11 +92,46 @@ func TestClampShareEditable(t *testing.T) {
 
 	noView := users.SourceFilePermissions{View: false, Download: true, Modify: true, Create: true, Delete: true}
 	editable2 := ShareEditable{FrontendShareInfo: FrontendShareInfo{EnableOnlyOffice: true}}
-	ClampShareEditable(noView, &editable2)
+	if err := ClampShareEditable(noView, &editable2); err != nil {
+		t.Fatalf("ClampShareEditable: %v", err)
+	}
 	if !editable2.DisableFileViewer {
 		t.Fatal("expected DisableFileViewer when owner lacks view")
 	}
 	if editable2.EnableOnlyOffice {
 		t.Fatal("expected EnableOnlyOffice false when owner lacks view")
+	}
+}
+
+func TestClampShareEditable_clearsAllowReplacementsWithoutModify(t *testing.T) {
+	t.Parallel()
+	ownerPerms := users.SourceFilePermissions{
+		View: true, Download: true, Modify: false, Create: true, Delete: true,
+	}
+	editable := ShareEditable{
+		FrontendShareInfo: FrontendShareInfo{
+			ShareType:         "normal",
+			AllowReplacements: true,
+		},
+	}
+	if err := ClampShareEditable(ownerPerms, &editable); err != nil {
+		t.Fatalf("ClampShareEditable: %v", err)
+	}
+	if editable.AllowReplacements {
+		t.Fatal("expected AllowReplacements clamped to false without owner Modify")
+	}
+}
+
+func TestClampShareEditable_uploadShareWithoutCreate(t *testing.T) {
+	t.Parallel()
+	ownerPerms := users.SourceFilePermissions{
+		View: true, Download: true, Modify: true, Create: false, Delete: true,
+	}
+	editable := ShareEditable{
+		FrontendShareInfo: FrontendShareInfo{ShareType: "upload"},
+	}
+	err := ClampShareEditable(ownerPerms, &editable)
+	if err != ErrUploadShareOwnerLacksCreate {
+		t.Fatalf("expected ErrUploadShareOwnerLacksCreate, got %v", err)
 	}
 }
