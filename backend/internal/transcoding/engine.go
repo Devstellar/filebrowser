@@ -202,6 +202,10 @@ func (e *MediaEngine) BuildPlan(ctx context.Context, realPath string, profile Pr
 		// The same source can now have a different explicit-cut segment grid.
 		plan.cacheFingerprint += "-split-v1"
 	}
+	if planUsesExplicitCopy(plan) {
+		// Earlier bounded jobs could publish a one-frame fragment at StopIndex.
+		plan.cacheFingerprint += "-bounded-v2"
+	}
 	return plan, nil
 }
 
