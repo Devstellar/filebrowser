@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file. For commit guidelines, please refer to [Standard Version](https://github.com/conventional-changelog/standard-version).
 
+## v2.2.1
+
+ **Security**:
+ - [High] Recursive delete, copy and move (WebDAV and REST, including public shares and archive deleteAfter) now refuse when an access rule denies the user a path inside the folder, and WebDAV moves carry access rules to the new path (GHSA-35fc-33cp-74g2) reporters @FanzyBear @joemax-o360 @DicksonWu654 @joostgrunwald
+
 ## v2.2.0
 
  **New Features**:
