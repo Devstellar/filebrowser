@@ -41,8 +41,9 @@ type subtitleTrackCache struct {
 }
 
 var (
-	subtitleTracksMu sync.Mutex
-	subtitleTracks   = cache.NewCache[subtitleTrackCache](time.Hour)
+	subtitleTracksMu  sync.Mutex
+	subtitleTracks    = cache.NewCache[subtitleTrackCache](time.Hour)
+	subtitleMediaInfo = cache.NewCache[ffmpeg.StreamInfo](time.Hour)
 )
 
 func rememberSubtitlePiece(key string, covered subtitleInterval, cues []subtitleCue) {
@@ -221,6 +222,38 @@ func (m *Manager) ReadSubtitleWindow(ctx context.Context, username, id, path str
 	m.mu.Unlock()
 
 	wanted := subtitleInterval{float64(start), min(float64(start+SubtitleWindowSeconds), mediaEnd)}
+	output, jobStart := m.activeSubtitleOutput(username, id, media, index, wanted)
+	return readSubtitleWindow(ctx, media, index, wanted, containerStart, mediaEnd, output, jobStart, ffmpeg.Get().ExtractSubtitleWindow)
+}
+
+// ReadNativeSubtitleWindow reads the same cached intervals without an HLS
+// session. Callers must authorize access to path before invoking it.
+func ReadNativeSubtitleWindow(ctx context.Context, path string, index, start int) (string, error) {
+	media, err := mediacache.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	svc := ffmpeg.Get()
+	info, ok := subtitleMediaInfo.Get(media.String())
+	if !ok {
+		info, err = svc.ProbeMediaStream(ctx, path)
+		if err != nil {
+			return "", err
+		}
+		subtitleMediaInfo.Set(media.String(), info)
+	}
+	_, mediaEnd := ffmpeg.PrepareHLSMediaTimeline(nil, info.Duration, info.StartTime)
+	if mediaEnd <= 0 {
+		// Unknown duration must not force a full-file extraction.
+		mediaEnd = float64(start+SubtitleWindowSeconds) + subtitleReadOverlap
+	}
+	wanted := subtitleInterval{float64(start), min(float64(start+SubtitleWindowSeconds), mediaEnd)}
+	return readSubtitleWindow(ctx, media, index, wanted, info.StartTime, mediaEnd, "", 0, svc.ExtractSubtitleWindow)
+}
+
+type subtitleWindowExtractor func(context.Context, string, int, float64, float64) (string, error)
+
+func readSubtitleWindow(ctx context.Context, media mediacache.Key, index int, wanted subtitleInterval, containerStart, mediaEnd float64, output string, jobStart float64, extract subtitleWindowExtractor) (string, error) {
 	if wanted.end <= wanted.start {
 		return renderSubtitleCues(nil), nil
 	}
@@ -229,7 +262,7 @@ func (m *Manager) ReadSubtitleWindow(ctx context.Context, username, id, path str
 	if len(gaps) == 0 {
 		return renderSubtitleCues(cues), nil
 	}
-	if output, jobStart := m.activeSubtitleOutput(username, id, media, index, wanted); output != "" {
+	if output != "" {
 		if data, err := os.ReadFile(output); err == nil {
 			// A later cue proves that FFmpeg passed its start time. Its text
 			// may still be in flight, so publish only complete earlier cues.
@@ -248,8 +281,10 @@ func (m *Manager) ReadSubtitleWindow(ctx context.Context, username, id, path str
 		// times and deduplicate, including cues that span a request boundary.
 		from := max(0, gap.start-subtitleReadOverlap)
 		to := min(mediaEnd, gap.end+subtitleReadOverlap)
-		svc := ffmpeg.Get()
-		content, err := svc.ExtractSubtitleWindow(ctx, path, index, containerStart+from, to-from)
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		content, err := extract(ctx, media.Path, index, containerStart+from, to-from)
 		if err != nil {
 			return "", err
 		}

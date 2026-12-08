@@ -1,9 +1,12 @@
 package transcoding
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/gtsteffaniak/filebrowser/backend/internal/mediacache"
 )
 
 func TestSubtitlePiecesOverlapAcrossPlaybackWindows(t *testing.T) {
@@ -45,5 +48,27 @@ func TestSubtitlePieceRestoresSeekOffset(t *testing.T) {
 	cues, _ := parseSubtitlePiece("WEBVTT\n\n00:03.125 --> 00:05.250\ncaption\n", 24)
 	if content := renderSubtitleCues(cues); !strings.Contains(content, "00:00:27.125 --> 00:00:29.250\ncaption") {
 		t.Fatalf("unexpected timestamp: %s", content)
+	}
+}
+
+func TestSubtitlePieceNativeWindowSharesCache(t *testing.T) {
+	media := mediacache.Key{Path: t.Name(), Size: 100}
+	wanted := subtitleInterval{24, 36}
+	calls := 0
+	extract := func(_ context.Context, path string, index int, start, duration float64) (string, error) {
+		calls++
+		if path != media.Path || index != 3 || start != 25.75 || duration != 12.5 {
+			t.Fatalf("unexpected extraction: %s %d %v %v", path, index, start, duration)
+		}
+		return "WEBVTT\n\n00:01.250 --> 00:03.250\ncaption\n", nil
+	}
+	for range 2 {
+		got, err := readSubtitleWindow(context.Background(), media, 3, wanted, 2, 100, "", 0, extract)
+		if err != nil || !strings.Contains(got, "00:00:25.000 --> 00:00:27.000\ncaption") {
+			t.Fatalf("unexpected window: %q, %v", got, err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("expected one bounded extraction, got %d", calls)
 	}
 }

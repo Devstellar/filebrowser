@@ -59,16 +59,17 @@ export class SubtitlePlayback {
   }
 
   update({ subtitle, track, playlist, client, awaitingPlaylist, time, duration, seek }) {
-    const session = subtitle?.embedded && playlist;
-    const key = subtitle && (!subtitle.embedded || !awaitingPlaylist || session)
-      ? JSON.stringify([subtitle.name, session || null]) : null;
-    if (this.selection !== key || (seek && session)) {
+    const embedded = !!subtitle?.embedded;
+    const session = embedded ? playlist : null;
+    const key = subtitle && (!embedded || !awaitingPlaylist || session)
+      ? JSON.stringify([subtitle.name, embedded, session || null]) : null;
+    if (this.selection !== key || (seek && embedded)) {
       this.reset();
       this.selection = key;
     }
     if (!key || this.pending || Date.now() < this.retryAt) return;
 
-    if (!session) {
+    if (!embedded) {
       if (!this.urls[subtitle.name]) {
         this.request(async (signal) => {
           const content = await getSubtitleContent(this.source, this.path, subtitle.name, subtitle.embedded);
@@ -80,7 +81,7 @@ export class SubtitlePlayback {
       }
       return;
     }
-    if (!Number.isFinite(time) || time < 0) return;
+    if (!track || !Number.isFinite(time) || time < 0) return;
 
     // In normal playback, retain a cue across the window boundary until it ends.
     for (const [id, cue] of this.cues) {
@@ -93,7 +94,7 @@ export class SubtitlePlayback {
     if (this.loaded.has(start) || (Number.isFinite(duration) && start >= duration)) return;
 
     this.request(async (signal) => {
-      const vtt = await getSubtitleWindow(this.source, this.path, subtitle.name, start, session, client || '', signal);
+      const vtt = await getSubtitleWindow(this.source, this.path, subtitle.name, start, session || '', session ? (client || '') : '', signal);
       if (signal.aborted) return;
       this.track = track;
       for (const { start, end, text, settings } of parseSubtitleCues(vtt)) {

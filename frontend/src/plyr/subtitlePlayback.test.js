@@ -25,6 +25,27 @@ describe('incremental subtitle playback', () => {
     expect(getSubtitleContent).not.toHaveBeenCalled();
   });
 
+  it('requests bounded embedded windows in native playback without a session', async () => {
+    const playback = new SubtitlePlayback('source', '/video.mp4');
+    const track = makeTrack();
+    getSubtitleWindow.mockResolvedValue('WEBVTT\n');
+    playback.update({ subtitle: english, track, time: 27 });
+    expect(getSubtitleWindow.mock.calls[0].slice(2, 6)).toEqual(['English', 24, '', '']);
+    await vi.waitFor(() => expect(playback.pending).toBeNull());
+    playback.update({ subtitle: english, track, time: 73, seek: true });
+    expect(getSubtitleWindow.mock.calls[1].slice(2, 6)).toEqual(['English', 72, '', '']);
+    await vi.waitFor(() => expect(playback.pending).toBeNull());
+    expect(getSubtitleContent).not.toHaveBeenCalled();
+    playback.dispose();
+  });
+
+  it('does not request embedded windows while waiting for HLS', () => {
+    const playback = new SubtitlePlayback('source', '/video.mkv');
+    playback.update({ subtitle: english, track: makeTrack(), time: 27, awaitingPlaylist: true });
+    expect(getSubtitleWindow).not.toHaveBeenCalled();
+    expect(getSubtitleContent).not.toHaveBeenCalled();
+  });
+
   it('aborts the old language and requests the new language at the playhead', async () => {
     const playback = new SubtitlePlayback('source', '/video.mkv');
     const oldTrack = makeTrack();
