@@ -37,7 +37,10 @@ jobs:
           go test ./ops -run 'Test(AV1VideoCopyOptIn|UseVideoCopy|CanFMP4StreamCopy|NeedsFullVideoTranscode)$' -count=1
       - name: Build frontend
         working-directory: frontend
-        run: npm ci && npm run build
+        run: |
+          npm ci
+          npm test -- src/plyr/transcodeMode.test.js src/utils/canBrowserPlayNative.test.js
+          npm run build
       - name: Embed frontend
         run: |
           make embed-frontend

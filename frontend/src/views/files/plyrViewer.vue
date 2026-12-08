@@ -1960,14 +1960,14 @@ export default {
       this.bindTranscodePlaybackController();
       return this.transcodePlayback;
     },
-    async offerTranscodePlayback() {
+    async offerTranscodePlayback({ nativeFailure = false } = {}) {
       if (this.plyrTeardownDone || this.transcodeSwitchInProgress || this.isTranscodePlaybackMode) {
         return;
       }
       if (this.transcodeOfferEmitted) {
         return;
       }
-      if (this.previewType !== 'video' || getters.isShare() || !this.formatNeedsTranscode) {
+      if (this.previewType !== 'video' || getters.isShare() || (!nativeFailure && !this.formatNeedsTranscode)) {
         return;
       }
       this.transcodeOfferEmitted = true;
@@ -1979,13 +1979,18 @@ export default {
       }
       try {
         const status = await getTranscodeSessions();
+        if (this.plyrTeardownDone || this.isTranscodePlaybackMode) {
+          return;
+        }
         this.$emit('needs-transcode', normalizeTranscodeSessionStatus(status, {
           source: this.req?.source,
           path: this.req?.path,
         }));
       } catch (err) {
         console.error('Failed to check transcode sessions:', err);
-        this.$emit('needs-transcode', { enabled: false, canStart: false, sessions: [] });
+        if (!this.plyrTeardownDone && !this.isTranscodePlaybackMode) {
+          this.$emit('needs-transcode', { enabled: false, canStart: false, sessions: [] });
+        }
       }
     },
     onVideoLoadedMetadata() {
@@ -1999,7 +2004,7 @@ export default {
       if (!Number.isFinite(video.duration) || video.duration <= 0) {
         return;
       }
-      void this.offerTranscodePlayback();
+      void this.offerTranscodePlayback({ nativeFailure: true });
     },
     syncPlyrAfterTranscodeReady() {
       if (!this.transcodeActive || !this.player) {
@@ -2308,7 +2313,7 @@ export default {
       ) {
         return;
       }
-      void this.offerTranscodePlayback();
+      void this.offerTranscodePlayback({ nativeFailure: true });
     },
     async stripPlaybackTimeFromUrl() {
       const nextQuery = buildPlaybackQueryPatch(this.$route.query, { time: null });
@@ -3007,7 +3012,7 @@ export default {
         void this.player.play().catch((playErr) => {
           transcodeWarn('player.play failed', { message: playErr?.message });
           if (playErr?.name === 'NotSupportedError' && !this.transcodeActive) {
-            void this.offerTranscodePlayback();
+            void this.offerTranscodePlayback({ nativeFailure: true });
           }
         });
       };
