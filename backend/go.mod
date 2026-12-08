@@ -105,4 +105,4 @@ require (
 )
 
 // Experimental Pulsar integration; pinned to AV1 copy and bounded resume fixes.
-replace github.com/gtsteffaniak/go-ffmpeg => github.com/Devstellar/go-ffmpeg v1.7.2-0.20261208133909-8b6ca532fc26
+replace github.com/gtsteffaniak/go-ffmpeg => github.com/Devstellar/go-ffmpeg v1.7.2-0.20261208135142-bc641879beae

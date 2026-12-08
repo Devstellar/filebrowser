@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Devstellar/go-ffmpeg
-          ref: 8b6ca532fc2606a9f4c4638278b7d711e269066c
+          ref: bc641879beaeac5f2acea8f84d2b6952a18b33cc
           path: .build/go-ffmpeg
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -36,8 +36,8 @@ jobs:
       - name: Test AV1 pipeline and bounded resume
         working-directory: .build/go-ffmpeg
         run: |
-          test -z "$(gofmt -l ops/hls_pipeline.go ops/hls_params.go ops/hls_pipeline_test.go ops/hls_vod_job.go ops/hls_vod_argv_test.go ops/hls_vod_integration_test.go)"
-          go test ./ops -run 'Test(AV1VideoCopyOptIn|UseVideoCopy|CanFMP4StreamCopy|NeedsFullVideoTranscode|BuildHLSVODFFmpegArgs.*StopIndexEmitsDurationBound)$' -count=1
+          test -z "$(gofmt -l ops/hls_pipeline.go ops/hls_params.go ops/hls_pipeline_test.go ops/hls_vod_job.go ops/hls_vod_argv_test.go ops/hls_vod_integration_test.go ops/hls_vod_segment_list.go ops/hls_vod_session_test.go)"
+          go test ./ops -run 'Test(AV1VideoCopyOptIn|UseVideoCopy|CanFMP4StreamCopy|NeedsFullVideoTranscode|BuildHLSVODFFmpegArgs.*StopIndexEmitsDurationBound|HLSVODSegmentListParsesFFmpegCSV|ExplicitCopySegmentNotReadyUntilNextListed)$' -count=1
           go test -tags integration ./ops -run '^TestHLSVODBoundedCopyResume$' -count=1 -v
       - name: Build frontend
         working-directory: frontend
