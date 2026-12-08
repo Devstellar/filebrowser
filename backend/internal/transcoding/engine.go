@@ -158,6 +158,9 @@ func (e *MediaEngine) BuildPlan(ctx context.Context, realPath string, profile Pr
 	if plan.mediaDurationSec <= 0 {
 		return plan, ErrUnsupportedMedia
 	}
+	if plan.copySegmentsSplit {
+		logger.Infof("transcode: split oversized copy segments at existing keyframes on %s (max %.3fs)", realPath, vodMaxSegmentDuration(plan.vodList))
+	}
 
 	if (plan.remux || plan.videoCopy) && (copyImpossible || vodMaxSegmentDuration(plan.vodList) > maxCopySegmentDurationSec(plan.segmentSec)) {
 		if !copyImpossible {
@@ -195,6 +198,10 @@ func (e *MediaEngine) BuildPlan(ctx context.Context, realPath string, profile Pr
 		// Keep the fixed-length playlist separate from earlier generations.
 		plan.cacheFingerprint = fmt.Sprintf("%s-tail-%.3f", plan.cacheFingerprint, plan.mediaDurationSec)
 	}
+	if plan.copySegmentsSplit {
+		// The same source can now have a different explicit-cut segment grid.
+		plan.cacheFingerprint += "-split-v1"
+	}
 	return plan, nil
 }
 
@@ -227,6 +234,10 @@ func (plan *hlsPlan) buildTimeline(keyframes []float64) {
 	// Duration and keyframes are already on the 0-based media timeline; passing
 	// the container start_time again would shift every boundary by it.
 	plan.vodList = ffmpeg.BuildVODSegmentList(plan.mediaDurationSec, plan.segmentSec, 0, keyframes)
+	plan.copySegmentsSplit = false
+	if len(keyframes) > 0 && (plan.remux || plan.videoCopy) {
+		plan.vodList, plan.copySegmentsSplit = ffmpeg.SplitOversizedVODCopySegments(plan.vodList, keyframes, maxCopySegmentDurationSec(plan.segmentSec))
+	}
 	if n := plan.vodList.Count(); n > 0 {
 		last := n - 1
 		plan.mediaDurationSec = plan.vodList.Starts[last] + plan.vodList.Durations[last]
@@ -308,6 +319,7 @@ type hlsPlan struct {
 	segmentSec        float64
 	mediaDurationSec  float64
 	durationCorrected bool
+	copySegmentsSplit bool
 	cacheFingerprint  string
 	vodList           ffmpeg.VODSegmentList
 	playlistBody      string

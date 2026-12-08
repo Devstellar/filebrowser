@@ -75,6 +75,11 @@ func BuildVODSegmentList(mediaDurationSec, segmentSec, startTimeSec float64, key
 	return goffmpeg.BuildVODSegmentList(mediaDurationSec, segmentSec, startTimeSec, keyframes)
 }
 
+// SplitOversizedVODCopySegments limits explicit-cut copy segment durations.
+func SplitOversizedVODCopySegments(list VODSegmentList, keyframes []float64, maxSec float64) (VODSegmentList, bool) {
+	return ops.SplitOversizedVODCopySegments(list, keyframes, maxSec)
+}
+
 // SegmentIndexForTime maps playlist seconds to segment index and start time.
 func SegmentIndexForTime(timeSec float64, starts []float64) (index int, startSec float64) {
 	return goffmpeg.SegmentIndexForTime(timeSec, starts)
