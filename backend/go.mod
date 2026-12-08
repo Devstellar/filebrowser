@@ -103,3 +103,6 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.13.0 // indirect
 )
+
+// Experimental Pulsar integration; pinned to the fork's AV1 copy commit.
+replace github.com/gtsteffaniak/go-ffmpeg => github.com/Devstellar/go-ffmpeg v1.7.2-0.20261208130601-4bdae71c1aba

@@ -1,0 +1,63 @@
+name: Pulsar Linux AMD64 build
+
+on:
+  push:
+    branches: ['pulsar/v2.2.1']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Devstellar/go-ffmpeg
+          ref: 4bdae71c1abaa00834afbb7a007fc30575536039
+          path: .build/go-ffmpeg
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Test AV1 pipeline
+        working-directory: .build/go-ffmpeg
+        run: |
+          test -z "$(gofmt -l ops/hls_pipeline.go ops/hls_params.go ops/hls_pipeline_test.go)"
+          go test ./ops -run 'Test(AV1VideoCopyOptIn|UseVideoCopy|CanFMP4StreamCopy|NeedsFullVideoTranscode)$' -count=1
+      - name: Build frontend
+        working-directory: frontend
+        run: npm ci && npm run build
+      - name: Embed frontend
+        run: |
+          make embed-frontend
+          test -f backend/internal/web/dist/public/index.html
+      - name: Build and verify static binary
+        working-directory: backend
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: amd64
+        run: |
+          go mod edit -replace=github.com/gtsteffaniak/go-ffmpeg=../.build/go-ffmpeg
+          go build -mod=mod -trimpath -ldflags="-s -w -X github.com/gtsteffaniak/filebrowser/backend/internal/version.Version=v2.2.1-pulsar-test -X github.com/gtsteffaniak/filebrowser/backend/internal/version.CommitSHA=${GITHUB_SHA:0:8}" -o ../out/filebrowser .
+          file ../out/filebrowser
+          ../out/filebrowser version
+          cd ../out
+          sha256sum filebrowser > filebrowser.sha256
+      - uses: actions/upload-artifact@v7
+        with:
+          name: filebrowser-pulsar-linux-amd64
+          path: out/
+          if-no-files-found: error
+          retention-days: 14

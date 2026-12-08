@@ -89,7 +89,8 @@ func (e *MediaEngine) BuildPlan(ctx context.Context, realPath string, profile Pr
 	}
 
 	pipeline := ffmpeg.HLSPipelineOptions{
-		MaxHeight: maxHeightForProfile(profile),
+		MaxHeight:         maxHeightForProfile(profile),
+		AllowAV1VideoCopy: os.Getenv("FBQ_EXPERIMENTAL_AV1_COPY") == "1",
 	}
 	mustTranscode := profileForcesVideoTranscode(profile) ||
 		profileRequiresBitrateTranscode(profile, info) ||
