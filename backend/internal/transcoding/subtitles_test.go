@@ -56,7 +56,6 @@ func TestSubtitlePieceRestoresSeekOffset(t *testing.T) {
 func TestSubtitlePieceNativeWindowSharesCache(t *testing.T) {
 	media := mediacache.Key{Path: t.Name(), Size: 100}
 	wanted := subtitleInterval{24, 36}
-	rememberSubtitlePiece(media.Stream(3), subtitleInterval{0, 24}, nil)
 	calls := 0
 	extract := func(_ context.Context, path string, index int, start, duration float64) (string, error) {
 		calls++
@@ -76,25 +75,73 @@ func TestSubtitlePieceNativeWindowSharesCache(t *testing.T) {
 	}
 }
 
-func TestSubtitlePieceFreshSeekRecoversEarlierCue(t *testing.T) {
+func TestSubtitlePieceFreshSeekPrioritizesCurrentWindow(t *testing.T) {
 	media := mediacache.Key{Path: t.Name(), Size: 100}
 	wanted := subtitleInterval{60, 72}
 	calls := 0
+	// A cue already cached from an earlier window must still be displayed.
+	rememberSubtitlePiece(media.Stream(3), subtitleInterval{48, 60}, []subtitleCue{
+		{start: 58000, end: 62000, body: "\nactive"},
+	})
 	extract := func(_ context.Context, path string, index int, start, duration float64) (string, error) {
 		calls++
-		if start != 29.75 || duration != 42.5 {
-			t.Fatalf("unexpected bounded lookback: %v + %v", start, duration)
+		if start != 59.75 || duration != 12.5 {
+			t.Fatalf("seek must not read an earlier 30-second interval: %v + %v", start, duration)
 		}
-		return "WEBVTT\n\n00:01.000 --> 00:02.000\nold\n\n00:28.250 --> 00:32.250\nactive\n", nil
+		return "WEBVTT\n\n00:03.250 --> 00:04.250\ncurrent\n", nil
 	}
 	for range 2 {
 		got, err := readSubtitleWindow(context.Background(), media, 3, wanted, 0, 100, "", 0, extract)
-		if err != nil || !strings.Contains(got, "00:00:58.000 --> 00:01:02.000\nactive") || strings.Contains(got, "old") {
+		if err != nil || !strings.Contains(got, "00:00:58.000 --> 00:01:02.000\nactive") ||
+			!strings.Contains(got, "00:01:03.000 --> 00:01:04.000\ncurrent") {
 			t.Fatalf("unexpected seek window: %q, %v", got, err)
 		}
 	}
 	if calls != 1 {
 		t.Fatalf("expected one extraction, got %d", calls)
+	}
+}
+
+func TestSubtitlePieceDifferentWindowsDoNotBlockSeek(t *testing.T) {
+	media := mediacache.Key{Path: t.Name(), Size: 100}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	started := make(chan struct{})
+	unblock := make(chan struct{})
+	defer close(unblock)
+	oldDone := make(chan error, 1)
+	go func() {
+		_, err := readSubtitleWindow(ctx, media, 3, subtitleInterval{0, 12}, 0, 100, "", 0,
+			func(ctx context.Context, _ string, _ int, _, _ float64) (string, error) {
+				close(started)
+				select {
+				case <-unblock:
+					return "WEBVTT\n\n", nil
+				case <-ctx.Done():
+					return "", ctx.Err()
+				}
+			})
+		oldDone <- err
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	got, err := readSubtitleWindow(ctx, media, 3, subtitleInterval{60, 72}, 0, 100, "", 0,
+		func(_ context.Context, _ string, _ int, start, duration float64) (string, error) {
+			if start != 59.75 || duration != 12.5 {
+				t.Fatalf("unexpected seek interval: %v + %v", start, duration)
+			}
+			return "WEBVTT\n\n00:03.250 --> 00:04.250\nnew position\n", nil
+		})
+	if err != nil || !strings.Contains(got, "new position") {
+		t.Fatalf("seek blocked by another window: %q, %v", got, err)
+	}
+	select {
+	case <-oldDone:
+		t.Fatal("old extraction unexpectedly ended")
+	default:
 	}
 }
 
