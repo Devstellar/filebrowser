@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Devstellar/go-ffmpeg
-          ref: 3667e80dc31756455193a852efdfc2bc01d66f7b
+          ref: ab1cfbcca0c3776306fff0ace45611ce94f11ecb
           path: .build/go-ffmpeg
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -41,7 +41,11 @@ jobs:
           go test -tags integration ./ops -run '^TestHLSVOD(BoundedCopyResume|ExclusiveCopyStop|CopyResumeDropsPriorGOP)$' -count=1 -v
       - name: Test incremental subtitle extraction
         working-directory: .build/go-ffmpeg
-        run: go test -tags integration ./ops -run '^TestHLSVODExtractsSelectedSubtitlesAlongsideAV$' -count=1 -v
+        run: |
+          test -z "$(gofmt -l exec/concat_window.go exec/concat_window_test.go probe/stream.go probe/subtitle_window_integration_test.go service.go)"
+          go test ./exec ./probe -count=1
+          go test -tags integration ./probe -run '^TestExtractSubtitleWindowBounded$' -count=1 -v
+          go test -tags integration ./ops -run '^TestHLSVODExtractsSelectedSubtitlesAlongsideAV$' -count=1 -v
       - name: Build frontend
         working-directory: frontend
         run: |

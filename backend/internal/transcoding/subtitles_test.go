@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gtsteffaniak/filebrowser/backend/internal/mediacache"
 )
@@ -140,5 +141,59 @@ func TestSubtitlePieceCanceledExtractionIsNotCached(t *testing.T) {
 	gaps, _ := cachedSubtitleInterval(media.Stream(3), wanted)
 	if len(gaps) != 1 || gaps[0] != wanted {
 		t.Fatalf("canceled extraction marked as cached: %v", gaps)
+	}
+}
+
+func TestSubtitlePieceConcurrentRequestsReuseExtraction(t *testing.T) {
+	media := mediacache.Key{Path: t.Name(), Size: 100}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	wanted := subtitleInterval{0, 12}
+	started := make(chan struct{})
+	unblock := make(chan struct{})
+	calls := make(chan struct{}, 2)
+	extract := func(ctx context.Context, _ string, _ int, _, _ float64) (string, error) {
+		calls <- struct{}{}
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-unblock:
+			return "WEBVTT\n\n00:01.000 --> 00:02.000\ncaption\n", nil
+		}
+	}
+	type result struct {
+		content string
+		err     error
+	}
+	results := make(chan result, 2)
+	read := func() {
+		content, err := readSubtitleWindow(ctx, media, 3, wanted, 0, 100, "", 0, extract)
+		results <- result{content, err}
+	}
+	go read()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	go read()
+	close(unblock)
+	for range 2 {
+		select {
+		case got := <-results:
+			if got.err != nil || !strings.Contains(got.content, "caption") {
+				t.Fatalf("unexpected result: %q, %v", got.content, got.err)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if len(calls) != 1 {
+		t.Fatalf("expected one extraction, got %d", len(calls))
 	}
 }
