@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Devstellar/go-ffmpeg
-          ref: 4bdae71c1abaa00834afbb7a007fc30575536039
+          ref: 8b6ca532fc2606a9f4c4638278b7d711e269066c
           path: .build/go-ffmpeg
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -30,11 +30,15 @@ jobs:
           node-version-file: frontend/.nvmrc
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Test AV1 pipeline
+      - name: Install FFmpeg for regression test
+        working-directory: .build/go-ffmpeg
+        run: bash scripts/install-ffmpeg.sh
+      - name: Test AV1 pipeline and bounded resume
         working-directory: .build/go-ffmpeg
         run: |
-          test -z "$(gofmt -l ops/hls_pipeline.go ops/hls_params.go ops/hls_pipeline_test.go)"
-          go test ./ops -run 'Test(AV1VideoCopyOptIn|UseVideoCopy|CanFMP4StreamCopy|NeedsFullVideoTranscode)$' -count=1
+          test -z "$(gofmt -l ops/hls_pipeline.go ops/hls_params.go ops/hls_pipeline_test.go ops/hls_vod_job.go ops/hls_vod_argv_test.go ops/hls_vod_integration_test.go)"
+          go test ./ops -run 'Test(AV1VideoCopyOptIn|UseVideoCopy|CanFMP4StreamCopy|NeedsFullVideoTranscode|BuildHLSVODFFmpegArgs.*StopIndexEmitsDurationBound)$' -count=1
+          go test -tags integration ./ops -run '^TestHLSVODBoundedCopyResume$' -count=1 -v
       - name: Build frontend
         working-directory: frontend
         run: |
@@ -61,7 +65,7 @@ jobs:
           sha256sum filebrowser > filebrowser.sha256
       - uses: actions/upload-artifact@v7
         with:
-          name: filebrowser-pulsar-linux-amd64
+          name: filebrowser-pulsar-linux-amd64-${{ github.sha }}
           path: out/
           if-no-files-found: error
           retention-days: 14
