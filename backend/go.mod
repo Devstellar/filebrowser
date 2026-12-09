@@ -20,7 +20,7 @@ require (
 	github.com/google/go-cmp v0.7.0
 	github.com/google/uuid v1.6.0
 	github.com/gtsteffaniak/go-cache v1.1.0
-	github.com/gtsteffaniak/go-ffmpeg v1.7.1
+	github.com/gtsteffaniak/go-ffmpeg v1.8.0
 	github.com/gtsteffaniak/go-logger v1.1.0
 	github.com/gtsteffaniak/go-media v1.3.3
 	github.com/kovidgoyal/imaging v1.9.0
@@ -103,6 +103,3 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.13.0 // indirect
 )
-
-// Experimental Pulsar integration; pinned to AV1 copy and bounded resume fixes.
-replace github.com/gtsteffaniak/go-ffmpeg => github.com/Devstellar/go-ffmpeg v1.7.2-0.20261209092501-79662930852d

@@ -17,8 +17,8 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
-          repository: Devstellar/go-ffmpeg
-          ref: 79662930852de910e127c9b932c252228845eac0
+          repository: gtsteffaniak/go-ffmpeg
+          ref: v1.8.0
           path: .build/go-ffmpeg
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -62,7 +62,7 @@ jobs:
           GOOS: linux
           GOARCH: amd64
         run: |
-          go mod edit -replace=github.com/gtsteffaniak/go-ffmpeg=../.build/go-ffmpeg
+          go mod download -json github.com/gtsteffaniak/go-ffmpeg
           go test -mod=mod ./internal/ffmpeg ./internal/web -run 'Test(BuildSubtitleTracksSkipsBitmap|SubtitlesHandler_RejectsBitmapBeforeExtraction)$' -count=1
           go test -mod=mod ./internal/ffmpeg ./internal/transcoding -run 'Test(ParseHLSTail.*|VerifiedKeyframeTail|HLSSubtitleInflatedDuration|HLSOversizedCopySegment|VODCopyCSVScopedToActiveJob|VODResumeDoesNotBufferWakeForActiveJob|VODCopyHeartbeatKeepsLookaheadParked|ManagerResumesProducerOnUnpauseHeartbeat|ManagerResumesProducerOnSegmentRequest|ManagerStopReleasesSuspendedProducer|ManagerSuspendsProducerWhenAllClientsPaused|KeyframeDiskCacheRoundTrip|KeyframeCache.*|TrailingGapExceedsCopyCap|GomediaKeyframesDefers.*)$' -count=1 -v
           go test -mod=mod ./internal/transcoding -run '^TestSubtitlePiece' -count=1 -v
