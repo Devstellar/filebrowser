@@ -2,7 +2,7 @@ name: Pulsar Linux AMD64 build
 
 on:
   push:
-    branches: ['pulsar/consolidated-subtitles', 'pulsar/v2.2.1']
+    branches: ['pulsar/consolidated-subtitles', 'pulsar/v2.2.1', 'pulsar/independent-subtitles']
   workflow_dispatch:
 
 permissions:
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Devstellar/go-ffmpeg
-          ref: 98bf5411dba216fc69a4923f567b6833b9d3f6d2
+          ref: 79662930852de910e127c9b932c252228845eac0
           path: .build/go-ffmpeg
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -42,10 +42,9 @@ jobs:
       - name: Test incremental subtitle extraction
         working-directory: .build/go-ffmpeg
         run: |
-          test -z "$(gofmt -l exec/concat_window.go exec/concat_window_test.go probe/stream.go probe/subtitle_window_integration_test.go service.go)"
+          test -z "$(gofmt -l exec/concat_window.go exec/concat_window_test.go probe/stream.go probe/stream_test.go probe/subtitle_window_integration_test.go service.go)"
           go test ./exec ./probe -count=1
-          go test -tags integration ./probe -run '^TestExtractSubtitleWindowBounded$' -count=1 -v
-          go test -tags integration ./ops -run '^TestHLSVODExtractsSelectedSubtitlesAlongsideAV$' -count=1 -v
+          go test -tags integration ./probe -run '^TestExtractSubtitleWindow' -count=1 -v
       - name: Build frontend
         working-directory: frontend
         run: |

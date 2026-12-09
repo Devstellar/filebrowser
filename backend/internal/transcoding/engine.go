@@ -276,7 +276,6 @@ func (e *MediaEngine) StartVODJob(ctx context.Context, realPath, outputDir strin
 		Throttle:               settings.TranscodeThrottleConfig(),
 		ClearSegmentsFromIndex: plan.vodClearFromIndex,
 		Session:                session,
-		SubtitleOutputs:        plan.subtitleOutputs,
 	}
 	if planUsesExplicitCopy(plan) {
 		// Explicit-cut copy jobs align restarts to the synthetic playlist grid
@@ -329,7 +328,6 @@ type hlsPlan struct {
 	vodList           ffmpeg.VODSegmentList
 	playlistBody      string
 	vodClearFromIndex bool
-	subtitleOutputs   []ffmpeg.VODSubtitleOutput
 }
 
 // maxHeightForProfile returns the configured output height cap for a profile.
