@@ -50,7 +50,7 @@ jobs:
         run: |
           npm ci
           npm run lint
-          npm test -- src/plyr/transcodeMode.test.js src/utils/canBrowserPlayNative.test.js src/plyr/subtitlePlayback.test.js
+          npm test -- src/plyr/transcodeMode.test.js src/utils/canBrowserPlayNative.test.js src/plyr/subtitlePlayback.test.js src/components/prompts/UserEditPreferences.test.js
           npm run build
       - name: Embed frontend
         run: |
