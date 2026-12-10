@@ -49,12 +49,19 @@ jobs:
         working-directory: frontend
         run: |
           npm ci
+          npm run lint
           npm test -- src/plyr/transcodeMode.test.js src/utils/canBrowserPlayNative.test.js src/plyr/subtitlePlayback.test.js
           npm run build
       - name: Embed frontend
         run: |
           make embed-frontend
           test -f backend/internal/web/dist/public/index.html
+      - name: Lint backend
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          GOLANGCI_LINT="$(cd backend/build && go tool -n golangci-lint)"
+          cd backend && "$GOLANGCI_LINT" run --path-prefix=backend
       - name: Build and verify static binary
         working-directory: backend
         env:
