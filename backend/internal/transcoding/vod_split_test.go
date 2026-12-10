@@ -32,8 +32,8 @@ func TestHLSOversizedCopySegment(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if err := ffmpeg.Initialize(ctx, ffmpeg.InitOptions{FFmpegPath: ffmpegPath, CacheDir: dir, SkipHWTests: true}); err != nil {
-		t.Fatal(err)
+	if initErr := ffmpeg.Initialize(ctx, ffmpeg.InitOptions{FFmpegPath: ffmpegPath, CacheDir: dir, SkipHWTests: true}); initErr != nil {
+		t.Fatal(initErr)
 	}
 	withTranscodeProfiles(t)
 	previousCacheDir := settings.Config.Server.CacheDir
