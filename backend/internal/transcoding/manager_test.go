@@ -924,13 +924,13 @@ func TestManagerSupersededVODRequestCannotReposition(t *testing.T) {
 	}
 
 	// A superseded request can still read if its fragment becomes cached.
-	if err := os.WriteFile(ffmpeg.HLSVODSegmentPath(dir, 1), fakeVODSegmentPayload(), 0o644); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(ffmpeg.HLSVODSegmentPath(dir, 1), fakeVODSegmentPayload(), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	select {
-	case err := <-oldDone:
-		if err != nil {
-			t.Fatal(err)
+	case oldErr := <-oldDone:
+		if oldErr != nil {
+			t.Fatal(oldErr)
 		}
 	case <-ctx.Done():
 		t.Fatal("obsolete request did not serve cached segment")
