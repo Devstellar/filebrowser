@@ -157,6 +157,7 @@ func (plan *hlsPlan) probeHardwarePipeline(ctx context.Context, svc *ffmpeg.Serv
 		GOP:               plan.params.GOP,
 		InputVideoCodec:   plan.info.VideoCodec,
 		OmitAudio:         plan.params.OmitAudio,
+		AudioCopy:         plan.params.AudioCopy,
 	})
 	if err != nil {
 		return pipelineProbeError(probeCtx, "starting probe (including encode admission)", err)

@@ -3,8 +3,11 @@ package transcoding
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"time"
+
+	"github.com/gtsteffaniak/filebrowser/backend/internal/mediacache"
 )
 
 // preparedTestEngine simulates the real engine's separation of planning and
@@ -16,11 +19,12 @@ type preparedTestEngine struct {
 	onValidate      func()
 }
 
-func (e *preparedTestEngine) preparePlans(ctx context.Context, path string, profile Profile) ([]hlsPlan, error) {
+func (e *preparedTestEngine) preparePlans(ctx context.Context, path string, profile Profile, support PlaybackSupport) ([]hlsPlan, error) {
 	primary, err := e.BuildPlan(ctx, path, profile)
 	if err != nil {
 		return nil, err
 	}
+	primary.cacheFingerprint += support.key()
 	primary.pipelineProbeRequired = true
 	fallback := primary
 	fallback.cacheFingerprint += "-fallback"
@@ -65,7 +69,7 @@ func TestManagerPreparedPlansReuseCompletedGenerationBeforeProbe(t *testing.T) {
 	engine := &preparedTestEngine{FakeEngine: NewFakeEngine(), validationErr: ErrPipelineProbeBusy}
 	mgr, store := newTestManager(t, engine)
 	in := testInput(t, "viewer", "/cached.mp4")
-	plans, err := engine.preparePlans(context.Background(), in.RealPath, in.Profile)
+	plans, err := engine.preparePlans(context.Background(), in.RealPath, in.Profile, in.Support)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +85,7 @@ func TestManagerPreparedPlansRechecksAfterProbeTimeout(t *testing.T) {
 	engine := &preparedTestEngine{FakeEngine: NewFakeEngine(), validationErr: ErrPipelineProbeBusy}
 	mgr, store := newTestManager(t, engine)
 	in := testInput(t, "viewer", "/concurrent.mp4")
-	plans, err := engine.preparePlans(context.Background(), in.RealPath, in.Profile)
+	plans, err := engine.preparePlans(context.Background(), in.RealPath, in.Profile, in.Support)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,5 +146,36 @@ func TestPipelineValidationFallsBackOnIncompatible(t *testing.T) {
 	})
 	if err != nil || calls != 2 || plan.cacheFingerprint != "fallback" || plan.pipelineProbeRequired {
 		t.Fatalf("valid fallback not selected: calls=%d err=%v", calls, err)
+	}
+}
+
+func TestManagerPreparedPlansSeparateBrowserSupport(t *testing.T) {
+	engine := &preparedTestEngine{FakeEngine: NewFakeEngine()}
+	mgr, _ := newTestManager(t, engine)
+	in := testInput(t, "viewer", "/same.mkv")
+	in.UserLimit = 3
+	if err := os.WriteFile(in.RealPath, []byte("video"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	key, err := mediacache.Stat(in.RealPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	yes, no := true, false
+	in.Support = PlaybackSupport{Revision: playbackRevision(key), Video: &yes, Audio: &no}
+	first := mustStart(t, mgr, in)
+	in.ClientID = "also-supported"
+	if next := mustStart(t, mgr, in); next.ID != first.ID {
+		t.Fatal("compatible requests did not reuse the session")
+	}
+	in.ClientID = "different-browser"
+	in.Support.Video = &no
+	other := mustStart(t, mgr, in)
+	if other.ID == first.ID || producerFor(t, mgr, other.ID) == producerFor(t, mgr, first.ID) {
+		t.Fatal("different playback decisions shared a producer")
+	}
+	in.Support.Revision = "stale"
+	if in.Support.forFile(in.RealPath).key() != "" {
+		t.Fatal("accepted stale playback hints")
 	}
 }

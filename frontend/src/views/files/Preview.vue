@@ -37,6 +37,7 @@
           :listing="listing"
           :autoPlayEnabled="autoPlay"
           :startTranscode="transcodePlaybackActive"
+          :playbackDecision="playbackDecision"
           :transcodeStartSec="transcodeStartSec"
           :sharedTranscodePlayback="transcodePlaybackController"
           @playback-start="playbackStarted = true"
@@ -146,7 +147,8 @@ import { parseLyrics } from "@/utils/lyrics.ts";
 import { globalVars } from "@/utils/constants.ts";
 import { navigatePlaybackQueue } from "@/utils/playbackQueue.js";
 import { shouldAutoPlayPreview } from "@/utils/previewAutoplay.js";
-import { getTranscodeSessions } from "@/api/transcode.js";
+import { negotiatePlayback } from "@/utils/playbackCapabilities.js";
+import { getTranscodeSessions, probePlayback } from "@/api/transcode.js";
 import { needsTranscodeFirst } from "@/utils/canBrowserPlayNative.js";
 import {
   buildPlaybackQueryPatch,
@@ -190,6 +192,7 @@ export default {
       transcodePlaybackActive: false,
       transcodeMountGeneration: 0,
       nativeOfferGeneration: 0,
+      playbackDecision: null,
       transcodePlaybackController: null,
       lastVideoPreviewPath: null,
       automaticTranscodeAttempted: false,
@@ -422,6 +425,7 @@ export default {
         this.transcodeMountGeneration = 0;
         this.nativeOfferGeneration += 1;
         this.lastVideoPreviewPath = videoIdentity;
+        this.playbackDecision = null;
         this.automaticTranscodeAttempted = false;
         this.transcodeStartSec = null;
       }
@@ -469,24 +473,29 @@ export default {
         const pipHandoffForThisFile =
           hasActivePipSession(state.req.source, state.req.path)
           || pendingInlineResumeFor(state.req.source, state.req.path);
-        if (this.mediaEnrichDoneForPath !== path) {
-          this.mediaEnrichDoneForPath = path;
+        if (this.mediaEnrichDoneForPath !== videoIdentity) {
+          this.mediaEnrichDoneForPath = videoIdentity;
           if (!pipHandoffForThisFile) {
             this.avMetadataLoading = true;
           }
           try {
-            await this.enrichAvFromMediaApi(path);
-            if (state.req.path !== path) {
+            await Promise.all([
+              this.enrichAvFromMediaApi(videoIdentity),
+              this.probeVideoPlayback(videoIdentity),
+            ]);
+            if (requestViewIdentity(state.req) !== videoIdentity) {
               return;
             }
             await this.checkProactiveVideoTranscodeOffer(videoIdentity);
           } finally {
-            if (state.req.path === path) {
+            if (requestViewIdentity(state.req) === videoIdentity) {
               this.avMetadataLoading = false;
             }
           }
-        } else {
-          this.avMetadataLoading = false;
+        } else if (this.avMetadataLoading) {
+          // Patching metadata triggers the request watcher while the browser
+          // can still be checking the tracks. Only the original load mounts Plyr.
+          return;
         }
       }
 
@@ -525,8 +534,8 @@ export default {
       });
     },
     /** GET /api/media/metadata?albumArt=true — subtitles, duration, embedded cover for plyr. */
-    async enrichAvFromMediaApi(expectedPath) {
-      if (state.req.path !== expectedPath) {
+    async enrichAvFromMediaApi(expectedIdentity) {
+      if (requestViewIdentity(state.req) !== expectedIdentity) {
         return;
       }
       const req = state.req;
@@ -538,7 +547,7 @@ export default {
           source: req.source,
           albumArt: true,
         });
-        if (state.req.path !== expectedPath) {
+        if (requestViewIdentity(state.req) !== expectedIdentity) {
           return;
         }
         if (enriched && enriched.type !== "directory") {
@@ -789,6 +798,20 @@ export default {
       this.automaticTranscodeAttempted = true;
       this.nativeOfferGeneration += 1;
     },
+    async probeVideoPlayback(identity) {
+      const { source, path, viewToken, name, type } = state.req;
+      if (this.previewType !== 'video' || !viewToken || getters.isShare() || !isTranscodeAvailable()) return;
+      const generation = this.nativeOfferGeneration;
+      try {
+        const probe = await probePlayback({ source, path, viewToken });
+        const decision = await negotiatePlayback(probe, name || path, type);
+        if (!this.previewClosing && requestViewIdentity(state.req) === identity && generation === this.nativeOfferGeneration) {
+          this.playbackDecision = decision;
+        }
+      } catch {
+        // Older servers and failed probes retain the metadata-only path.
+      }
+    },
     async checkProactiveVideoTranscodeOffer(expectedIdentity) {
       const generation = this.nativeOfferGeneration;
       const isCurrent = () => generation === this.nativeOfferGeneration
@@ -797,7 +820,7 @@ export default {
         return;
       }
       const meta = state.req.metadata || {};
-      if (!needsTranscodeFirst({
+      if (this.playbackDecision?.direct ?? !needsTranscodeFirst({
         videoCodec: meta.videoCodec,
         audioCodec: meta.audioCodec,
         mimeType: state.req.type,

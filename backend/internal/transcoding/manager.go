@@ -256,6 +256,7 @@ func (m *Manager) Close(ctx context.Context) error {
 }
 
 type StartInput struct {
+	Support          PlaybackSupport
 	Username         string
 	UserLimit        int
 	Source           string
@@ -275,7 +276,8 @@ func (m *Manager) Start(ctx context.Context, in StartInput) (SessionInfo, error)
 	if m.closed.Load() {
 		return SessionInfo{}, ErrDisabled
 	}
-	reuseKey := fmt.Sprintf("%s:%s:%s:%s", in.Username, in.Source, in.Path, in.Profile)
+	in.Support = in.Support.forFile(in.RealPath)
+	reuseKey := fmt.Sprintf("%s:%s:%s:%s", in.Username, in.Source, in.Path, in.Profile) + in.Support.key()
 	clientID := normalizeClientID(in.ClientID)
 
 	for {
@@ -407,7 +409,7 @@ func (m *Manager) commitStart(ctx context.Context, ps pendingStart) (SessionInfo
 
 	if engine, ok := m.engine.(preparedPlanEngine); ok {
 		var candidates []hlsPlan
-		candidates, err = engine.preparePlans(ctx, ps.in.RealPath, ps.in.Profile)
+		candidates, err = engine.preparePlans(ctx, ps.in.RealPath, ps.in.Profile, ps.in.Support)
 		if err == nil {
 			// A compatible generation does not need another encode lease,
 			// including when an earlier session selected a fallback pipeline.

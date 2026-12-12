@@ -363,6 +363,7 @@ export default {
       type: Array,
       default: () => [],
     },
+    playbackDecision: { type: Object, default: null },
     startTranscode: {
       type: Boolean,
       default: false,
@@ -866,6 +867,7 @@ export default {
       if (this.previewType !== 'video') {
         return false;
       }
+      if (typeof this.playbackDecision?.direct === 'boolean') return !this.playbackDecision.direct;
       return needsTranscodeFirst(this.transcodeProbeParams());
     },
     transcodeProfileOptions() {
@@ -2128,6 +2130,9 @@ export default {
       return resolveTranscodeModeForPlayback(this.$route?.query);
     },
     async resolveReuseSessionId() {
+      // Let the server match the current verdicts. Guessing a replacement
+      // from the path alone can stop a different browser's session.
+      if (this.playbackDecision?.support) return undefined;
       if (!this.req?.source || !this.req?.path) {
         return undefined;
       }
@@ -2221,6 +2226,7 @@ export default {
           viewToken,
           mode: activeMode,
           clientId: this.transcodeClientId,
+          support: this.playbackDecision?.support,
           replaceSessionId: effectiveReplaceSessionId,
           startSec: seekSec,
           playPrime,
@@ -2500,7 +2506,7 @@ export default {
             playPrime: wasPlaying ? playPrime : null,
             manageSwitchState: false,
           });
-        } else if (needsTranscodeFirst(this.transcodeProbeParams())) {
+        } else if (this.formatNeedsTranscode) {
           this.notifyNativePlaybackRestored();
           if (!this.usesSharedTranscodePlayback()) {
             this.teardownTranscodePlayback({ stopSession: true });

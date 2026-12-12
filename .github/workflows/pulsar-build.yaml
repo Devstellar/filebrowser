@@ -2,7 +2,7 @@ name: Pulsar Linux AMD64 build
 
 on:
   push:
-    branches: ['pulsar/consolidated-subtitles', 'pulsar/v2.2.1', 'pulsar/independent-subtitles']
+    branches: ['pulsar/consolidated-subtitles', 'pulsar/v2.2.1', 'pulsar/independent-subtitles', 'pulsar/browser-capabilities']
   workflow_dispatch:
 
 permissions:
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Devstellar/go-ffmpeg
-          ref: 03792009bb0c0edc3c8022f2a3f56ddeaf51a175
+          ref: 8cc6ed775824cc31fe3bd826aad3c31e5494c15f
           path: .build/go-ffmpeg
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -38,16 +38,16 @@ jobs:
         run: |
           test -z "$(gofmt -l capabilities/hw_decode_smoke.go capabilities/hw_decode_smoke_test.go encode/profile.go encode/hls_defaults.go encode/hardware_pipeline_regression_test.go ops/hls_cache.go)"
           go test ./capabilities ./encode -count=1
-      - name: Test AV1 pipeline, absolute VOD timestamps and bounded resume
+      - name: Test negotiated track copy, absolute VOD timestamps and bounded resume
         working-directory: .build/go-ffmpeg
         run: |
           test -z "$(gofmt -l ops/hls_pipeline.go ops/hls_params.go ops/hls_pipeline_test.go ops/hls_vod_job.go ops/hls_vod_argv_test.go ops/hls_vod_integration_test.go ops/hls_vod_segment_list.go ops/hls_vod_session_test.go ops/hls_vod_limit.go ops/hls_vod_limit_test.go ops/hls_vod_copy.go ops/hls_vod_copy_stop_test.go ops/hls_vod_copy_stop_integration_test.go ops/hls_vod_prior_seek_test.go ops/hls_vod_prior_seek_integration_test.go)"
-          go test ./ops -run 'Test(HLSCache.*|BuildHLSVODFFmpegArgsTranscode.*|AV1VideoCopyOptIn|UseVideoCopy|CanFMP4StreamCopy|NeedsFullVideoTranscode|BuildHLSVODFFmpegArgs.*StopIndexEmitsDurationBound|HLSVODSegmentListParsesFFmpegCSV|ExplicitCopySegmentNotReadyUntilNextListed|SplitOversizedVODCopySegments.*|ExplicitVODCopyCutsExcludeStopIndex|ExplicitVODCopyDropsPriorSeekPackets)$' -count=1
-          go test -tags integration ./ops -run '^TestHLSVOD(TranscodeMidFileTimeline|BoundedCopyResume|ExclusiveCopyStop|CopyResumeDropsPriorGOP)$' -count=1 -v
+          go test ./ops -run 'Test(HLSCache.*|BuildHLSVODFFmpegArgsTranscode.*|NegotiatedFMP4Copy|UseVideoCopy|CanFMP4StreamCopy|NeedsFullVideoTranscode|BuildHLSVODFFmpegArgs.*StopIndexEmitsDurationBound|HLSVODSegmentListParsesFFmpegCSV|ExplicitCopySegmentNotReadyUntilNextListed|SplitOversizedVODCopySegments.*|ExplicitVODCopyCutsExcludeStopIndex|ExplicitVODCopyDropsPriorSeekPackets)$' -count=1
+          go test -tags integration ./ops -run '^TestHLSVOD(TranscodeMidFileTimeline|AudioCopyMidFileTimeline|BoundedCopyResume|ExclusiveCopyStop|CopyResumeDropsPriorGOP)$' -count=1 -v
       - name: Test incremental subtitle extraction
         working-directory: .build/go-ffmpeg
         run: |
-          test -z "$(gofmt -l exec/concat_window.go exec/concat_window_test.go probe/stream.go probe/stream_test.go probe/subtitle_window_integration_test.go service.go)"
+          test -z "$(gofmt -l exec/concat_window.go exec/concat_window_test.go probe/video_codec.go probe/stream.go probe/stream_test.go probe/subtitle_window_integration_test.go service.go)"
           go test ./exec ./probe -count=1
           go test -tags integration ./probe -run '^TestExtractSubtitleWindow' -count=1 -v
       - name: Build frontend
@@ -55,7 +55,7 @@ jobs:
         run: |
           npm ci
           npm run lint
-          npm test -- src/plyr/hlsAdapter.test.js src/plyr/transcodePlaybackController.test.js src/plyr/transcodeMode.test.js src/utils/canBrowserPlayNative.test.js src/plyr/subtitlePlayback.test.js src/components/prompts/UserEditPreferences.test.js
+          npm test -- src/plyr/hlsAdapter.test.js src/plyr/transcodePlaybackController.test.js src/plyr/transcodeMode.test.js src/utils/canBrowserPlayNative.test.js src/utils/playbackCapabilities.test.js src/plyr/transcodeSession.test.js src/plyr/subtitlePlayback.test.js src/components/prompts/UserEditPreferences.test.js
           npm run build
       - name: Embed frontend
         run: |

@@ -59,7 +59,7 @@ type Engine interface {
 // preparedPlanEngine separates cache-compatible plan selection from expensive
 // hardware validation. Existing engines can still implement Engine directly.
 type preparedPlanEngine interface {
-	preparePlans(context.Context, string, Profile) ([]hlsPlan, error)
+	preparePlans(context.Context, string, Profile, PlaybackSupport) ([]hlsPlan, error)
 	validatePlans(context.Context, string, []hlsPlan) (hlsPlan, error)
 }
 
@@ -82,7 +82,7 @@ func (e *MediaEngine) ProbeFile(ctx context.Context, path string) (ffmpeg.Stream
 }
 
 func (e *MediaEngine) BuildPlan(ctx context.Context, realPath string, profile Profile) (hlsPlan, error) {
-	plans, err := e.preparePlans(ctx, realPath, profile)
+	plans, err := e.preparePlans(ctx, realPath, profile, PlaybackSupport{})
 	if err != nil {
 		return hlsPlan{}, err
 	}
@@ -91,11 +91,15 @@ func (e *MediaEngine) BuildPlan(ctx context.Context, realPath string, profile Pr
 
 // preparePlans computes candidate cache identities without acquiring an encode
 // lease. A live or completed generation may already satisfy any candidate.
-func (e *MediaEngine) preparePlans(ctx context.Context, realPath string, profile Profile) ([]hlsPlan, error) {
+func (e *MediaEngine) preparePlans(ctx context.Context, realPath string, profile Profile, support PlaybackSupport) ([]hlsPlan, error) {
 	var plan hlsPlan
-	info, err := e.ProbeFile(ctx, realPath)
+	probe, err := ProbePlayback(ctx, realPath)
 	if err != nil {
 		return nil, err
+	}
+	info := probe.Stream
+	if support.Revision != probe.Revision {
+		support = PlaybackSupport{}
 	}
 	if !info.HasVideo && !info.HasAudio {
 		return nil, ErrUnsupportedMedia
@@ -107,8 +111,9 @@ func (e *MediaEngine) preparePlans(ctx context.Context, realPath string, profile
 	}
 
 	pipeline := ffmpeg.HLSPipelineOptions{
-		MaxHeight:         maxHeightForProfile(profile),
-		AllowAV1VideoCopy: os.Getenv("FBQ_EXPERIMENTAL_AV1_COPY") == "1",
+		MaxHeight:      maxHeightForProfile(profile),
+		VideoSupported: support.Video,
+		AudioSupported: support.Audio,
 	}
 	mustTranscode := profileForcesVideoTranscode(profile) ||
 		profileRequiresBitrateTranscode(profile, info) ||
@@ -302,6 +307,7 @@ func (e *MediaEngine) StartVODJob(ctx context.Context, realPath, outputDir strin
 		MaxHeight:              plan.maxHeight,
 		Remux:                  plan.remux,
 		VideoCopy:              plan.videoCopy,
+		AudioCopy:              plan.params.AudioCopy,
 		GOP:                    plan.params.GOP,
 		InputVideoCodec:        plan.info.VideoCodec,
 		OmitAudio:              plan.params.OmitAudio,
