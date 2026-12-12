@@ -17,7 +17,7 @@ type preparedTestEngine struct {
 }
 
 func (e *preparedTestEngine) preparePlans(ctx context.Context, path string, profile Profile) ([]hlsPlan, error) {
-	primary, err := e.FakeEngine.BuildPlan(ctx, path, profile)
+	primary, err := e.BuildPlan(ctx, path, profile)
 	if err != nil {
 		return nil, err
 	}
