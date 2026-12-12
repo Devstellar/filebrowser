@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Devstellar/go-ffmpeg
-          ref: bf8adf77ba0987f8dd1fbeb9b1aa9bfb29b2e0ad
+          ref: 03792009bb0c0edc3c8022f2a3f56ddeaf51a175
           path: .build/go-ffmpeg
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -38,12 +38,12 @@ jobs:
         run: |
           test -z "$(gofmt -l capabilities/hw_decode_smoke.go capabilities/hw_decode_smoke_test.go encode/profile.go encode/hls_defaults.go encode/hardware_pipeline_regression_test.go ops/hls_cache.go)"
           go test ./capabilities ./encode -count=1
-      - name: Test AV1 pipeline and bounded resume
+      - name: Test AV1 pipeline, absolute VOD timestamps and bounded resume
         working-directory: .build/go-ffmpeg
         run: |
           test -z "$(gofmt -l ops/hls_pipeline.go ops/hls_params.go ops/hls_pipeline_test.go ops/hls_vod_job.go ops/hls_vod_argv_test.go ops/hls_vod_integration_test.go ops/hls_vod_segment_list.go ops/hls_vod_session_test.go ops/hls_vod_limit.go ops/hls_vod_limit_test.go ops/hls_vod_copy.go ops/hls_vod_copy_stop_test.go ops/hls_vod_copy_stop_integration_test.go ops/hls_vod_prior_seek_test.go ops/hls_vod_prior_seek_integration_test.go)"
-          go test ./ops -run 'Test(AV1VideoCopyOptIn|UseVideoCopy|CanFMP4StreamCopy|NeedsFullVideoTranscode|BuildHLSVODFFmpegArgs.*StopIndexEmitsDurationBound|HLSVODSegmentListParsesFFmpegCSV|ExplicitCopySegmentNotReadyUntilNextListed|SplitOversizedVODCopySegments.*|ExplicitVODCopyCutsExcludeStopIndex|ExplicitVODCopyDropsPriorSeekPackets)$' -count=1
-          go test -tags integration ./ops -run '^TestHLSVOD(BoundedCopyResume|ExclusiveCopyStop|CopyResumeDropsPriorGOP)$' -count=1 -v
+          go test ./ops -run 'Test(HLSCache.*|BuildHLSVODFFmpegArgsTranscode.*|AV1VideoCopyOptIn|UseVideoCopy|CanFMP4StreamCopy|NeedsFullVideoTranscode|BuildHLSVODFFmpegArgs.*StopIndexEmitsDurationBound|HLSVODSegmentListParsesFFmpegCSV|ExplicitCopySegmentNotReadyUntilNextListed|SplitOversizedVODCopySegments.*|ExplicitVODCopyCutsExcludeStopIndex|ExplicitVODCopyDropsPriorSeekPackets)$' -count=1
+          go test -tags integration ./ops -run '^TestHLSVOD(TranscodeMidFileTimeline|BoundedCopyResume|ExclusiveCopyStop|CopyResumeDropsPriorGOP)$' -count=1 -v
       - name: Test incremental subtitle extraction
         working-directory: .build/go-ffmpeg
         run: |
