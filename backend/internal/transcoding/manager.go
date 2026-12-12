@@ -398,22 +398,41 @@ func soleLiveClient(sess *playbackSession, clientID string) bool {
 }
 
 func (m *Manager) commitStart(ctx context.Context, ps pendingStart) (SessionInfo, error) {
-	plan, err := m.engine.BuildPlan(ctx, ps.in.RealPath, ps.in.Profile)
+	var plan hlsPlan
+	var err error
+	if ps.sessionID, err = newRandomID(); err != nil {
+		m.finishInflight(ps.in.Username, ps.reuseKey, ps.flight, SessionInfo{}, err)
+		return SessionInfo{}, err
+	}
+
+	if engine, ok := m.engine.(preparedPlanEngine); ok {
+		var candidates []hlsPlan
+		candidates, err = engine.preparePlans(ctx, ps.in.RealPath, ps.in.Profile)
+		if err == nil {
+			// A compatible generation does not need another encode lease,
+			// including when an earlier session selected a fallback pipeline.
+			if info, attached, attachErr := m.attachPreparedGeneration(ps, candidates); attached || attachErr != nil {
+				return info, attachErr
+			}
+			plan, err = engine.validatePlans(ctx, ps.in.RealPath, candidates)
+			// Another producer may have become reusable while the probe
+			// waited for resources. Retry attachment without another probe.
+			if errors.Is(err, ErrPipelineProbeBusy) && ctx.Err() == nil {
+				if info, attached, attachErr := m.attachPreparedGeneration(ps, candidates); attached || attachErr != nil {
+					return info, attachErr
+				}
+			}
+		}
+	} else {
+		plan, err = m.engine.BuildPlan(ctx, ps.in.RealPath, ps.in.Profile)
+	}
 	if err != nil {
 		m.finishInflight(ps.in.Username, ps.reuseKey, ps.flight, SessionInfo{}, err)
 		return SessionInfo{}, err
 	}
 	ps.plan = plan
 
-	if ps.sessionID, err = newRandomID(); err != nil {
-		m.finishInflight(ps.in.Username, ps.reuseKey, ps.flight, SessionInfo{}, err)
-		return SessionInfo{}, err
-	}
-
-	// Any requested playhead may already be covered by a live producer or a
-	// completed generation left in the cache. Generations are keyed only by
-	// file identity plus transcode parameters, so any user playing the same
-	// file with the same profile reuses them.
+	// Recheck after validation in case another session committed meanwhile.
 	if info, attached, attachErr := m.attachCoveringGeneration(ps); attached || attachErr != nil {
 		return info, attachErr
 	}
@@ -486,6 +505,18 @@ func (m *Manager) finishAttachLocked(ps pendingStart, sess *playbackSession) Ses
 	info := m.emitSessionEventLocked(sess, eventSessionStarted)
 	m.finishInflightLocked(ps.reuseKey, ps.flight, info, nil)
 	return info
+}
+
+// attachPreparedGeneration tries all eligible cache identities in preference
+// order before admitting a hardware validation job.
+func (m *Manager) attachPreparedGeneration(ps pendingStart, candidates []hlsPlan) (SessionInfo, bool, error) {
+	for _, plan := range candidates {
+		ps.plan = plan
+		if info, attached, err := m.attachCoveringGeneration(ps); attached || err != nil {
+			return info, attached, err
+		}
+	}
+	return SessionInfo{}, false, nil
 }
 
 // attachCoveringGeneration attaches a new session to a generation — a live
@@ -1377,6 +1408,12 @@ func (m *Manager) OpenSegmentForClient(ctx context.Context, username, sessionID,
 	jobDir := sess.jobDir
 	demand := beginVODDemandLocked(waitCtx, sess, clientID, segIndex)
 	m.mu.Unlock()
+	defer func() {
+		cancel()
+		m.mu.Lock()
+		endVODDemandLocked(sess, demand)
+		m.mu.Unlock()
+	}()
 	f, err := m.openVODSegment(waitCtx, sess, jobDir, segIndex, demand)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -1576,7 +1613,9 @@ func sessionExpired(sess *playbackSession, now time.Time) bool {
 	for clientID, lease := range sess.clients {
 		if now.Sub(lease.seen) > reconnectGrace {
 			delete(sess.clients, clientID)
-			delete(sess.vodDemands, clientID)
+			if demand := sess.vodDemands[clientID]; demand != nil && demand.active == 0 {
+				delete(sess.vodDemands, clientID)
+			}
 		}
 	}
 	// Recompute pause state after pruning: a stale playing client must not
