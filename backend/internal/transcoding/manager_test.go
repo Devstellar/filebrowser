@@ -556,7 +556,7 @@ func TestManagerAttachesToCompletedGenerationAcrossUsers(t *testing.T) {
 	mgr, store := newTestManager(t, engine)
 
 	realPath := filepath.Join(t.TempDir(), "clip.mp4")
-	plan, planErr := engine.BuildPlan(context.Background(), realPath, ProfileQuality, "")
+	plan, planErr := engine.BuildPlan(context.Background(), realPath, ProfileQuality, copySupport{})
 	if planErr != nil {
 		t.Fatal(planErr)
 	}
@@ -924,7 +924,7 @@ func TestManagerAttachesCoveringCompletedGeneration(t *testing.T) {
 	mgr, store := newTestManager(t, engine)
 
 	realPath := filepath.Join(t.TempDir(), "v.mp4")
-	plan, err := engine.BuildPlan(context.Background(), realPath, ProfileQuality, "")
+	plan, err := engine.BuildPlan(context.Background(), realPath, ProfileQuality, copySupport{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1058,10 +1058,10 @@ type slowBuildEngine struct {
 	releaseBuild chan struct{}
 }
 
-func (s *slowBuildEngine) BuildPlan(ctx context.Context, realPath string, profile Profile, copyVideoRevision string) (hlsPlan, error) {
+func (s *slowBuildEngine) BuildPlan(ctx context.Context, realPath string, profile Profile, support copySupport) (hlsPlan, error) {
 	s.buildStarted <- struct{}{}
 	<-s.releaseBuild
-	return s.FakeEngine.BuildPlan(ctx, realPath, profile, copyVideoRevision)
+	return s.FakeEngine.BuildPlan(ctx, realPath, profile, support)
 }
 
 // blockingStartEngine returns a job that runs until cancelled, so a producer

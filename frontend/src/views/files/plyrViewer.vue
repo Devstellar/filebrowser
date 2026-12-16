@@ -2199,12 +2199,14 @@ export default {
         this.transcodeMode = activeMode;
         this.lockedNativeVideoSrc = null;
 
+        const { videoCodec, audioCodec } = this.transcodeProbeParams();
         const startParams = {
           source: this.req.source,
           path: this.req.path,
           viewToken,
           mode: activeMode,
-          videoCodec: this.transcodeProbeParams().videoCodec,
+          videoCodec,
+          audioCodec,
           clientId: this.transcodeClientId,
           replaceSessionId: effectiveReplaceSessionId,
           startSec: seekSec,

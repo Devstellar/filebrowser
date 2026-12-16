@@ -250,6 +250,7 @@ func (m *Manager) Close(ctx context.Context) error {
 
 type StartInput struct {
 	CopyVideoRevision string
+	RemuxAudioCodec   string
 	Username          string
 	UserLimit         int
 	Source            string
@@ -271,8 +272,11 @@ func (m *Manager) Start(ctx context.Context, in StartInput) (SessionInfo, error)
 	}
 	reuseKey := fmt.Sprintf("%s:%s:%s:%s", in.Username, in.Source, in.Path, in.Profile)
 	in.CopyVideoRevision = in.validVideoRevision()
+	if in.CopyVideoRevision == "" || (in.RemuxAudioCodec != "opus" && in.RemuxAudioCodec != "flac") {
+		in.RemuxAudioCodec = ""
+	}
 	if in.CopyVideoRevision != "" {
-		reuseKey += ":copy:" + in.CopyVideoRevision
+		reuseKey += ":copy:" + in.CopyVideoRevision + ":" + in.RemuxAudioCodec
 	}
 	clientID := normalizeClientID(in.ClientID)
 
@@ -396,7 +400,10 @@ func soleLiveClient(sess *playbackSession, clientID string) bool {
 }
 
 func (m *Manager) commitStart(ctx context.Context, ps pendingStart) (SessionInfo, error) {
-	plan, err := m.engine.BuildPlan(ctx, ps.in.RealPath, ps.in.Profile, ps.in.CopyVideoRevision)
+	plan, err := m.engine.BuildPlan(ctx, ps.in.RealPath, ps.in.Profile, copySupport{
+		revision: ps.in.CopyVideoRevision,
+		audio:    ps.in.RemuxAudioCodec,
+	})
 	if err != nil {
 		m.finishInflight(ps.in.Username, ps.reuseKey, ps.flight, SessionInfo{}, err)
 		return SessionInfo{}, err

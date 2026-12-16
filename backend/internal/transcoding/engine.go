@@ -53,7 +53,7 @@ type VODJob interface {
 // Engine performs probe/plan/start operations for tests and production.
 type Engine interface {
 	Available() bool
-	BuildPlan(ctx context.Context, realPath string, profile Profile, copyVideoRevision string) (hlsPlan, error)
+	BuildPlan(ctx context.Context, realPath string, profile Profile, support copySupport) (hlsPlan, error)
 	StartVODJob(ctx context.Context, realPath, outputDir string, plan hlsPlan, startIndex int, session *ffmpeg.HLSVODSession) (VODJob, error)
 }
 
@@ -75,7 +75,7 @@ func (e *MediaEngine) ProbeFile(ctx context.Context, path string) (ffmpeg.Stream
 	return svc.ProbeMediaStream(ctx, path)
 }
 
-func (e *MediaEngine) BuildPlan(ctx context.Context, realPath string, profile Profile, copyVideoRevision string) (plan hlsPlan, err error) {
+func (e *MediaEngine) BuildPlan(ctx context.Context, realPath string, profile Profile, support copySupport) (plan hlsPlan, err error) {
 	info, err := e.ProbeFile(ctx, realPath)
 	if err != nil {
 		return plan, err
@@ -89,13 +89,21 @@ func (e *MediaEngine) BuildPlan(ctx context.Context, realPath string, profile Pr
 		return plan, statErr
 	}
 
+	svc := ffmpeg.Get()
+	if svc == nil {
+		return plan, ErrUnavailable
+	}
 	pipeline := ffmpeg.HLSPipelineOptions{
 		MaxHeight: maxHeightForProfile(profile),
 	}
 	// Recheck after probing in case the file changed during startup.
-	if profile == ProfileQuality && copyVideoRevision != "" && copyVideoRevision == videoRevision(mediacache.FromFileInfo(realPath, stat)) {
+	if profile == ProfileQuality && support.revision != "" && support.revision == videoRevision(mediacache.FromFileInfo(realPath, stat)) {
 		supported := true
 		pipeline.VideoSupported = &supported
+		pipeline.RemuxAudioCodec = support.audio
+		if caps := svc.Capabilities(); caps != nil {
+			pipeline.MuxerFeatures = caps.FeatureFlags
+		}
 	}
 	mustTranscode := profileForcesVideoTranscode(profile) ||
 		profileRequiresBitrateTranscode(profile, info) ||
@@ -104,10 +112,6 @@ func (e *MediaEngine) BuildPlan(ctx context.Context, realPath string, profile Pr
 	buildIn := ffmpeg.BuildHLSSegmentBuildInput(info, pipeline)
 	defaults := ffmpeg.DefaultOnDemandHLSDefaults()
 
-	svc := ffmpeg.Get()
-	if svc == nil {
-		return plan, ErrUnavailable
-	}
 	params, err := svc.BuildHLSSegmentParams(ctx, realPath, buildIn, true)
 	if err != nil {
 		return plan, err

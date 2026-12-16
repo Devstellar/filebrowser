@@ -107,6 +107,7 @@ type SnapshotResponse struct {
 // StartRequest is the body for POST /api/media/transcode/sessions.
 type StartRequest struct {
 	CopyVideoRevision string  `json:"copyVideoRevision,omitempty"`
+	RemuxAudioCodec   string  `json:"remuxAudioCodec,omitempty"`
 	Source            string  `json:"source"`
 	Path              string  `json:"path"`
 	ViewToken         string  `json:"viewToken"`

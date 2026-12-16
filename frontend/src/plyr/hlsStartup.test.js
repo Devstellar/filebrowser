@@ -46,12 +46,14 @@ describe('negotiated HLS startup', () => {
       onFatal(failure);
       throw failure;
     });
-    expect((await controller.start(params)).ok).toBe(true);
+    expect((await controller.start({ ...params, audioCodec: 'opus' })).ok).toBe(true);
     expect(probeHlsVideo).toHaveBeenCalledOnce();
     expect(startTranscodeSession).toHaveBeenCalledTimes(2);
-    expect(startTranscodeSession.mock.calls[0][0].copyVideoRevision).toBe('rev');
+    expect(startTranscodeSession.mock.calls[0][0]).toMatchObject({
+      copyVideoRevision: 'rev', remuxAudioCodec: 'opus',
+    });
     expect(startTranscodeSession.mock.calls[1][0]).toMatchObject({
-      copyVideoRevision: undefined, replaceSessionId: 'session', startSec: 21, clientId: 'client',
+      copyVideoRevision: undefined, remuxAudioCodec: undefined, replaceSessionId: 'session', startSec: 21, clientId: 'client',
     });
     expect(params.onFatal).not.toHaveBeenCalled();
     expect(params.onRecoverPlayback).not.toHaveBeenCalled();

@@ -34,12 +34,18 @@ func ProbeVideoConfiguration(ctx context.Context, path string) (VideoConfigurati
 		return VideoConfiguration{}, err
 	}
 	switch info.VideoCodec {
-	case "hevc", "av1", "vp9":
+	case "h264", "hevc", "av1", "vp9":
 		if info.VideoCodecString != "" {
 			return VideoConfiguration{Codec: info.VideoCodecString, Revision: videoRevision(key)}, nil
 		}
 	}
 	return VideoConfiguration{}, nil
+}
+
+// copySupport binds the optional audio choice to the same file as the video verdict.
+type copySupport struct {
+	revision string
+	audio    string
 }
 
 func (in StartInput) validVideoRevision() string {

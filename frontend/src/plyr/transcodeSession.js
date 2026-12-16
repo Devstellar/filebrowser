@@ -22,6 +22,7 @@ export class TranscodeSessionController {
     this.viewToken = viewToken;
     this.profile = profile;
     this.copyVideoRevision = undefined;
+    this.remuxAudioCodec = undefined;
     this.clientId = clientId || createTranscodeClientId();
     this.session = null;
     this.heartbeatTimer = null;
@@ -57,6 +58,7 @@ export class TranscodeSessionController {
       path: this.path,
       viewToken: this.viewToken,
       copyVideoRevision: this.copyVideoRevision,
+      remuxAudioCodec: this.remuxAudioCodec,
       profile: this.profile,
       replaceSessionId,
       clientId: this.clientId,
